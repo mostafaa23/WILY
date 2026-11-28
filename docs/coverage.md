@@ -34,6 +34,7 @@ they reach a report.
 | HTTP security headers | `security_headers.py` | 1 (grouped per origin) |
 | Insecure cookie flags | `cookie_flags.py` | 4 (grouped per origin) |
 | Exposed config / listings / default pages | `exposure_scan.py` | 10 kinds, 18 bounded probes |
+| Verbose errors / debug exposure | `verbose_errors.py` | 1 per leaking endpoint (passive; gated active probe) |
 | Declarative YAML rules | `templates/rules/` | 3 |
 
 ---
@@ -280,6 +281,43 @@ Evidence is redaction-safe by construction: for `.env`, `/actuator/env` and
 leaked source **no body text is stored at all** — only the matched key /
 property-source *names*. Other kinds store a short snippet with URL
 credentials and secret-looking assignments masked.
+
+---
+
+## 17. Verbose error messages / debug exposure — `scanners/verbose_errors.py`
+
+`security-misconfig-verbose-error` — **one finding per leaking endpoint**. Maps
+to **OWASP A02 — Security Misconfiguration**. Runs per-endpoint alongside
+authz/CORS. The default path is **passive and read-only**: the single GET the
+scan already makes is scanned for a leaked stack trace / framework debug page.
+This is distinct from item #16 (exposed config files): here the leak is an
+**error / stack trace in a response body**, not a served file.
+
+| Stack family | Signatures (examples) |
+|--------------|-----------------------|
+| Python | `Traceback (most recent call last)`, Werkzeug debugger, Django `DEBUG = True` page |
+| Java | `java.lang.…Exception`, `at …(X.java:NN)` stack frames |
+| PHP | `Fatal error` / `Warning` / `Notice … on line N`, `Stack trace:` |
+| .NET | ASP.NET YSOD (`Server Error in '/' Application`, `Exception Details:`), `[…Exception:` |
+| Ruby / Rails | `Action Controller: Exception caught`, `…​.rb:NN:in` frames |
+| Node / Express | `at … (/path:NN:NN)` stack frames |
+| SQL / DB | `SQLSTATE[`, `ORA-NNNN`, MySQL syntax error, `PSQLException`, `Npgsql` |
+
+**App-layer, not proxy noise.** A concrete application signature is required —
+never a bare 5xx. A generic proxy/gateway/CDN error page (nginx `502 Bad
+Gateway`, a CloudFront/ALB/Varnish default page) carries no application
+signature and produces nothing, so a plain gateway error is never flagged.
+
+**Severity.** `medium` for a bare verbose-error leak, bumped to `high` when it
+also leaks absolute file paths, framework/package versions, or secret-looking
+values. Evidence is redaction-safe: only the matched signature types plus a
+short, secret-masked snippet are stored — never the full leaked body.
+
+**Active probe (opt-in, gated).** `--verbose-error-probe` (default OFF) sends
+ONE benign malformed value (e.g. `[]` / a stray quote) to a single discovered
+parameter to see whether the app responds with a provoked trace — one extra
+request per endpoint, scope- and rate-respecting. Requested without the flag it
+raises `ScannerConfirmationError`; the automatic scan never reaches it.
 
 ---
 

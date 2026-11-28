@@ -115,6 +115,10 @@ from wily.scanners.takeover import TakeoverScanner, TakeoverTarget
 from wily.scanners.timing_enum import TimingEnumScanner, TimingEnumTarget
 from wily.scanners.tls_config import TlsConfigScanner, TlsConfigTarget
 from wily.scanners.token_entropy import TokenEntropyScanner, TokenEntropyTarget
+from wily.scanners.verbose_errors import (
+    VerboseErrorsScanner,
+    VerboseErrorsTarget,
+)
 from wily.templates.loader import load_rules
 
 console = Console(stderr=True)
@@ -695,6 +699,7 @@ async def _scan_endpoints(
     yaml_rules: list,
     confirm_destructive: bool,
     confirm_owned_infra: bool,
+    verbose_error_probe: bool = False,
     endpoint_concurrency: int = _DEFAULT_ENDPOINT_CONCURRENCY,
     deadline: float | None = None,
 ) -> int:
@@ -783,6 +788,11 @@ async def _scan_endpoints(
                 except Exception as e:
                     console.print(f"[yellow]    [!][/yellow] YAML rules failed: {e}")
 
+            # Parameter names discovered for this endpoint, captured so the
+            # gated verbose-error active probe (below) can reuse them without a
+            # second discovery pass. Stays empty if discovery fails.
+            discovered_param_names: list[str] = []
+
             try:
                 # Use the full Arjun-derived wordlist (no artificial 300-param
                 # cap) so uncommon URL/webhook/redirect parameter names that
@@ -796,6 +806,7 @@ async def _scan_endpoints(
                     discover_parameters, pconfig, scope, http_engine
                 )
                 ssrf_params = select_ssrf_candidates(discovery_result)
+                discovered_param_names = [p.name for p in discovery_result.discovered]
                 if discovery_result.probe_errors:
                     console.print(
                         f"[yellow]    [!][/yellow] Parameter discovery: "
@@ -837,6 +848,35 @@ async def _scan_endpoints(
                     scanned.add(("jwt_tamper", ep_url))
                 except Exception as e:
                     console.print(f"[yellow]    [!][/yellow] JWT check failed: {e}")
+
+            # --- Verbose error / debug-exposure (OWASP A02). Passive detection
+            # is always-on and read-only (one GET, already covered by the scan).
+            # The active probe (one benign malformed value to a discovered
+            # parameter) is gated behind --verbose-error-probe; without the flag
+            # the opt-in path raises ScannerConfirmationError and is skipped.
+            try:
+                verbose_scanner = VerboseErrorsScanner(
+                    scope_manager=scope,
+                    http_engine=http_engine,
+                    confirm_probe=verbose_error_probe,
+                )
+                local += await run_scanner(
+                    verbose_scanner,
+                    VerboseErrorsTarget(
+                        endpoint=ep_url,
+                        params=discovered_param_names,
+                        attempt_active_probe=verbose_error_probe,
+                    ),
+                )
+                scanned.add(("verbose_errors", ep_url))
+            except ScannerConfirmationError as e:
+                console.print(
+                    f"[yellow]    [!][/yellow] Verbose-error probe skipped: {e}"
+                )
+            except Exception as e:
+                console.print(
+                    f"[yellow]    [!][/yellow] Verbose-error check failed: {e}"
+                )
 
             # Mutate the caller's list in place (extend, not +=) so the shared
             # aggregation holds across all concurrent endpoint workers.
@@ -893,6 +933,7 @@ async def run_full_scan(
     target_timeout: float | None = _DEFAULT_TARGET_TIMEOUT,
     extra_findings: list | None = None,
     php_shell_confirm: bool = False,
+    verbose_error_probe: bool = False,
 ) -> list:
     # Seeded with any pre-computed findings (e.g. the once-per-run opt-in
     # probes) so they are triaged and written into this report like the rest.
@@ -1314,6 +1355,7 @@ async def run_full_scan(
             yaml_rules=yaml_rules,
             confirm_destructive=confirm_destructive,
             confirm_owned_infra=confirm_owned_infra,
+            verbose_error_probe=verbose_error_probe,
             endpoint_concurrency=endpoint_concurrency,
             deadline=deadline,
         )

@@ -175,6 +175,17 @@ def scan_command(
             "session.upload_progress trigger surface is reachable."
         ),
     ),
+    verbose_error_probe: bool = typer.Option(
+        False, "--verbose-error-probe/--no-verbose-error-probe",
+        help=(
+            "Enable the OPT-IN active verbose-error / debug-exposure probe. OFF "
+            "by default. The automatic scan already detects leaked stack traces "
+            "and framework debug pages passively (read-only GET) and needs no "
+            "flag; this flag additionally sends ONE benign malformed value "
+            "(e.g. [] or a stray quote) to a discovered parameter to see if the "
+            "app responds with a provoked stack trace."
+        ),
+    ),
     use_rules: bool = typer.Option(
         False, "--rules/--no-rules",
         help=(
@@ -606,6 +617,7 @@ def scan_command(
                 confirm_s3_writes=confirm_s3_writes,
                 s3_lab_write=s3_lab_write,
                 php_shell_confirm=php_shell_confirm,
+                verbose_error_probe=verbose_error_probe,
                 probe_live=probe_live,
                 cloud_enum=cloud_enum,
                 cloud_keywords=cloud_keyword or [],
