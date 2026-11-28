@@ -32,6 +32,7 @@ they reach a report.
 | TLS / certificate configuration | `tls_config.py` | 6 |
 | Token / session-ID randomness | `token_entropy.py` | 3 |
 | HTTP security headers | `security_headers.py` | 1 (grouped per origin) |
+| Insecure cookie flags | `cookie_flags.py` | 4 (grouped per origin) |
 | Declarative YAML rules | `templates/rules/` | 3 |
 
 ---
@@ -218,6 +219,25 @@ lists:
 
 Severity is `medium` when CSP, HSTS, frame protection or nosniff is missing or
 weak, otherwise `low`.
+
+## 15. Insecure cookie flags — `scanners/cookie_flags.py`
+
+`security-misconfig-cookie-flags` — one grouped finding per origin (a single
+read-only GET), nothing when the response sets no cookie. Maps to **OWASP
+A02 — Security Misconfiguration**. Per cookie it reports missing `Secure`,
+missing `HttpOnly` (CSRF-token cookies exempt), missing `SameSite`, and
+`SameSite=None` without `Secure`. Cookie values are never copied into the
+evidence.
+
+Severity: missing `Secure` / `HttpOnly` and `SameSite=None` without `Secure`
+are `medium`, a missing `SameSite` is `low`; session/auth/token-style cookies
+are bumped one level (`medium` → `high`), other cookies are capped at `low`.
+The finding takes the worst cookie's severity.
+
+Coverage limits (also stated in the evidence): only the origin root's final
+response after redirects is inspected. Repeated `Set-Cookie` headers are read
+unfolded from `HttpResponse.set_cookies`; if that is unavailable the folded
+header is split and the evidence says so.
 
 ---
 

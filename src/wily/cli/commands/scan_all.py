@@ -80,6 +80,7 @@ from wily.scanners.authz_bypass import (
 from wily.scanners.base import Finding, ScannerConfirmationError, run_scanner
 from wily.scanners.bola import BolaTester, Identity
 from wily.scanners.cloud_storage import CloudStorageScanner, CloudStorageTarget
+from wily.scanners.cookie_flags import CookieFlagsScanner, CookieFlagsTarget
 from wily.scanners.http_engine import HttpEngine
 from wily.scanners.iam_clue_scan import (
     IamClueScanner,
@@ -1847,6 +1848,26 @@ async def _run_cloud_scanners(
                 )
         except Exception as e:
             console.print(f"[yellow]    [!][/yellow] Security headers scan failed for {host}: {e}")
+
+    # ---- Insecure cookie flags (always-on, read-only) ----------------------
+    # One GET of each host's origin and a pure inspection of its Set-Cookie
+    # headers (Secure / HttpOnly / SameSite). All cookies on a host are
+    # grouped into a single finding; nothing is emitted if no cookie is set.
+    for host in hosts:
+        try:
+            found = await run_scanner(
+                CookieFlagsScanner(scope_manager=scope, http_engine=http_engine),
+                CookieFlagsTarget(origin=host_origin[host]),
+            )
+            all_findings += found
+            scanned.add(("cookie_flags", host))
+            if found:
+                console.print(
+                    f"[cyan]    [*][/cyan] Insecure cookie flags on {host}: "
+                    f"{len(found[0].evidence.get('cookies', []))} cookie(s) affected."
+                )
+        except Exception as e:
+            console.print(f"[yellow]    [!][/yellow] Cookie flags scan failed for {host}: {e}")
 
 
 def _provider_engine_factory(allow_local: bool, rate_limiter, timeout: float = 10.0):

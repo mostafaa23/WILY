@@ -45,21 +45,31 @@ class CookieFacts:
     value: str
     http_only: bool
     secure: bool
+    # The SameSite attribute as sent, normalised to "Strict" / "Lax" /
+    # "None" (any other value is kept verbatim); None when absent.
+    same_site: str | None = None
 
 
 _COOKIE_ATTR_RE = re.compile(r"^\s*([^=;\s]+)\s*=\s*([^;]*)")
+_SAMESITE_RE = re.compile(r";\s*samesite\s*=\s*([^;]*)", re.IGNORECASE)
+_SAMESITE_CANONICAL = {"strict": "Strict", "lax": "Lax", "none": "None"}
+
+# Boundary between two cookies in a comma-folded Set-Cookie value: a comma
+# followed by the next cookie's ``name=``. The comma inside an ``Expires``
+# date ("Wed, 21 Oct 2030 ...") is not followed by ``token=``, so it is
+# never split on.
+_FOLDED_COOKIE_SPLIT_RE = re.compile(r",\s*(?=[^\s=;,]+\s*=)")
 
 
 def parse_set_cookie(header_value: str) -> CookieFacts | None:
     """Parse one ``Set-Cookie`` header value into its name/value/flags.
 
-    Only a single cookie per header value is handled - this matches
-    ``HttpEngine``'s ``HttpResponse.headers``, which (like the underlying
-    ``requests`` library) folds multiple ``Set-Cookie`` response headers
-    down to whichever one a dict keeps. A server that sets more than one
-    cookie in one response will only have its last one visible here; that
-    is an existing limitation of the shared HTTP layer, not something this
-    scanner can work around on its own.
+    Only a single cookie per header value is handled. ``HttpResponse.headers``
+    is a plain dict, so when a server sends several ``Set-Cookie`` headers
+    ``requests`` folds them into one comma-joined string (and the flags of
+    the later cookies would bleed into this parse). Feed it one element of
+    ``HttpResponse.set_cookies`` (the raw, unfolded list) or of
+    ``split_set_cookie_header()`` instead of a folded value.
     """
     if not header_value:
         return None
@@ -72,7 +82,25 @@ def parse_set_cookie(header_value: str) -> CookieFacts | None:
         value=value,
         http_only=bool(re.search(r";\s*httponly\b", header_value, re.IGNORECASE)),
         secure=bool(re.search(r";\s*secure\b", header_value, re.IGNORECASE)),
+        same_site=_parse_same_site(header_value),
     )
+
+
+def _parse_same_site(header_value: str) -> str | None:
+    match = _SAMESITE_RE.search(header_value)
+    if not match:
+        return None
+    raw = match.group(1).strip()
+    return _SAMESITE_CANONICAL.get(raw.lower(), raw)
+
+
+def split_set_cookie_header(folded: str) -> list[str]:
+    """Split a comma-folded ``Set-Cookie`` value (what ``requests`` leaves
+    in ``headers["Set-Cookie"]`` when several cookies are set) back into one
+    string per cookie. A single cookie comes back as a one-element list."""
+    if not folded or not folded.strip():
+        return []
+    return [p.strip() for p in _FOLDED_COOKIE_SPLIT_RE.split(folded) if p.strip()]
 
 
 def is_sensitive_session_cookie(cookie: CookieFacts) -> bool:

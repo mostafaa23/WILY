@@ -19,7 +19,7 @@ import ipaddress
 import logging
 import socket
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 import requests
@@ -100,6 +100,23 @@ class HttpResponse:
     text: str
     elapsed_ms: float
     url: str  # the actual URL the response came from (after any redirects)
+    # Every Set-Cookie header exactly as received, one entry per header.
+    # ``headers`` is a plain dict, which folds repeated Set-Cookie headers
+    # into one comma-joined value; this list keeps them apart.
+    set_cookies: list[str] = field(default_factory=list)
+
+
+def _raw_set_cookies(resp) -> list[str]:
+    """The unfolded Set-Cookie headers from urllib3's raw header container,
+    or ``[]`` when it is unavailable (e.g. a mocked response)."""
+    raw_headers = getattr(getattr(resp, "raw", None), "headers", None)
+    getlist = getattr(raw_headers, "getlist", None)
+    if getlist is None:
+        return []
+    try:
+        return [str(v) for v in getlist("Set-Cookie")]
+    except Exception:
+        return []
 
 
 class HttpEngine:
@@ -268,6 +285,7 @@ class HttpEngine:
                 text=resp.text,
                 elapsed_ms=resp.elapsed.total_seconds() * 1000,
                 url=url,
+                set_cookies=_raw_set_cookies(resp),
             )
 
     def similarity(self, text_a: str, text_b: str) -> float:
