@@ -31,6 +31,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urldefrag, urljoin, urlparse
 
+from wily.core.cloud_refs import (
+    PROVIDER_ALIBABA_OSS,
+    PROVIDER_AWS,
+    PROVIDER_AZURE,
+    PROVIDER_DO_SPACES,
+    PROVIDER_GCP,
+)
 from wily.core.scope_manager import ScopeManager
 
 try:
@@ -373,6 +380,88 @@ S3_REFERENCE_RE = re.compile(
     """
 )
 
+# The same idea for the four non-AWS object-storage providers Wily scans. Each
+# pattern is host-anchored so it cannot swallow an unrelated URL, and every form
+# it matches is parseable by ``parse_cloud_ref`` (wily.core.cloud_refs), which
+# the cloud scanners use to decide which deep check to run and against which
+# host. Keeping them as separate siblings of ``S3_REFERENCE_RE`` (rather than
+# one mega-alternation) keeps each provider's form reviewable on its own.
+
+# Google Cloud Storage: ``gs://bucket``, path-style
+# ``storage.googleapis.com/bucket`` and virtual-hosted
+# ``bucket.storage.googleapis.com``.
+GCS_REFERENCE_RE = re.compile(
+    r"""(?ix)
+    (?:
+        gs://[a-z0-9][a-z0-9._\-]{1,61}[a-z0-9](?:/[^\s"'<>)\]}]*)?
+      | https?://
+        (?:
+            [a-z0-9][a-z0-9._\-]{1,61}[a-z0-9]\.storage\.googleapis\.com
+          | storage\.googleapis\.com/[a-z0-9][a-z0-9._\-]{1,61}[a-z0-9]
+        )
+        (?:/[^\s"'<>)\]}]*)?
+    )
+    """
+)
+
+# Azure Blob Storage: ``account.blob.core.windows.net/container``. The container
+# segment is required - an account root alone has nothing to scan deeply.
+AZURE_BLOB_REFERENCE_RE = re.compile(
+    r"""(?ix)
+    https?://
+    [a-z0-9][a-z0-9\-]{1,61}[a-z0-9]\.blob\.core\.windows\.net
+    /[a-z0-9$][a-z0-9.\-$]{1,61}
+    (?:/[^\s"'<>)\]}]*)?
+    """
+)
+
+# DigitalOcean Spaces (S3-API compatible): ``bucket.region.digitaloceanspaces.com``
+# and the ``bucket.region.cdn.digitaloceanspaces.com`` edge host, plus the
+# path-style ``region.digitaloceanspaces.com/bucket`` form.
+DO_SPACES_REFERENCE_RE = re.compile(
+    r"""(?ix)
+    https?://
+    (?:
+        [a-z0-9][a-z0-9._\-]{1,61}[a-z0-9]\.[a-z0-9\-]{2,20}
+        (?:\.cdn)?\.digitaloceanspaces\.com
+      | [a-z0-9\-]{2,20}\.digitaloceanspaces\.com
+        /[a-z0-9][a-z0-9._\-]{1,61}[a-z0-9]
+    )
+    (?:/[^\s"'<>)\]}]*)?
+    """
+)
+
+# Alibaba Cloud OSS (S3-API compatible): ``oss://bucket``, virtual-hosted
+# ``bucket.oss-<region>[-internal].aliyuncs.com`` and path-style
+# ``oss-<region>.aliyuncs.com/bucket``.
+ALIBABA_OSS_REFERENCE_RE = re.compile(
+    r"""(?ix)
+    (?:
+        oss://[a-z0-9][a-z0-9._\-]{1,61}[a-z0-9](?:/[^\s"'<>)\]}]*)?
+      | https?://
+        (?:
+            [a-z0-9][a-z0-9._\-]{1,61}[a-z0-9]\.oss-[a-z0-9\-]{2,40}\.aliyuncs\.com
+          | oss-[a-z0-9\-]{2,40}\.aliyuncs\.com
+            /[a-z0-9][a-z0-9._\-]{1,61}[a-z0-9]
+        )
+        (?:/[^\s"'<>)\]}]*)?
+    )
+    """
+)
+
+# Every object-storage reference pattern ``_mine_text`` scrapes, paired with the
+# provider the hit belongs to. The provider is recorded alongside the raw
+# reference in the report so the orchestrator can route each one to the right
+# deep check without re-sniffing the string.
+CLOUD_REFERENCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (PROVIDER_AWS, S3_REFERENCE_RE),
+    (PROVIDER_GCP, GCS_REFERENCE_RE),
+    (PROVIDER_AZURE, AZURE_BLOB_REFERENCE_RE),
+    (PROVIDER_DO_SPACES, DO_SPACES_REFERENCE_RE),
+    (PROVIDER_ALIBABA_OSS, ALIBABA_OSS_REFERENCE_RE),
+)
+
+
 # Script-asset extensions whose *URL itself* is worth keeping (so the secret /
 # IAM-clue scanners can fetch and scan the bundle). ``_ingest_candidate`` drops
 # these as endpoints (they are not API routes), so they are recorded separately.
@@ -680,8 +769,13 @@ class DiscoveryReport:
     stats: dict[str, Any] = field(default_factory=dict)
     # Off-endpoint assets the target references, collected for the cloud
     # scanners (they are not HTTP API endpoints, so they are not in
-    # ``endpoints``): AWS S3 bucket URLs and the target's own JS bundle URLs.
+    # ``endpoints``): object-storage bucket URLs across the five providers Wily
+    # scans, and the target's own JS bundle URLs.
     cloud_assets: set[str] = field(default_factory=set)
+    # ``cloud_assets`` entry -> provider ("aws" / "gcp" / "azure" /
+    # "digitalocean" / "alibaba"), recorded by the regex that matched so the
+    # orchestrator routes each reference to the right deep check.
+    cloud_asset_providers: dict[str, str] = field(default_factory=dict)
     js_assets: set[str] = field(default_factory=set)
 
     def add_endpoint(
@@ -769,6 +863,7 @@ class DiscoveryReport:
                 for url, record in sorted(self.endpoints.items())
             },
             "cloud_assets": sorted(self.cloud_assets),
+            "cloud_asset_providers": dict(sorted(self.cloud_asset_providers.items())),
             "js_assets": sorted(self.js_assets),
             "errors": _capped_errors(self.errors),
         }
@@ -1394,17 +1489,38 @@ class ApiDiscoveryPipeline:
         for label, pattern in JS_PATTERNS:
             for match in pattern.finditer(text):
                 self._ingest_candidate(match.group("path"), base_url, label, report)
-        # AWS S3 bucket references the page/JS points at: not API endpoints, but
-        # exactly what the S3 misconfig scanner consumes. Bounded so a hostile
-        # page cannot make the scan probe an unbounded list of buckets.
-        if len(report.cloud_assets) < self.cfg.max_js_files:
-            for match in S3_REFERENCE_RE.finditer(text):
-                report.cloud_assets.add(match.group(0))
-                if len(report.cloud_assets) >= self.cfg.max_js_files:
-                    break
+        # Object-storage references the page/JS points at, across every provider
+        # in ``CLOUD_REFERENCE_PATTERNS``: not API endpoints, but exactly what
+        # the cloud scanners consume. Each hit is tagged with its provider so
+        # the orchestrator routes it to the matching deep check. Bounded so a
+        # hostile page cannot make the scan probe an unbounded list of buckets.
+        self._mine_cloud_refs(text, report)
         if scan_chunks:
             for match in JS_CHUNK_SRC.finditer(text):
                 enqueue(match.group(1), base_url)
+
+    def _mine_cloud_refs(self, text: str, report: DiscoveryReport) -> None:
+        """Scrape object-storage references out of one text blob.
+
+        Every provider pattern is applied and each hit is recorded both as a
+        raw reference (``cloud_assets``, unchanged for existing consumers) and
+        with its provider (``cloud_asset_providers``). The shared cap is the
+        same ``max_js_files`` budget the AWS-only version used, so adding four
+        providers cannot widen how many hosts a single page makes Wily probe.
+        """
+        budget = self.cfg.max_js_files
+        for provider, pattern in CLOUD_REFERENCE_PATTERNS:
+            if len(report.cloud_assets) >= budget:
+                return
+            for match in pattern.finditer(text):
+                ref = match.group(0)
+                report.cloud_assets.add(ref)
+                # First pattern to claim a reference wins; the patterns are
+                # host-anchored and mutually exclusive, so this only matters if
+                # one is ever loosened.
+                report.cloud_asset_providers.setdefault(ref, provider)
+                if len(report.cloud_assets) >= budget:
+                    return
 
     def _ingest_candidate(
         self, raw: str, base_url: str, label: str, report: DiscoveryReport

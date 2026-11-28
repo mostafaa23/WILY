@@ -22,7 +22,7 @@ they reach a report.
 | Broken Object Level Authorization (BOLA / IDOR) | `bola.py` | 1 (3 grounding modes) |
 | JWT / IdP tampering | `jwt_tamper.py` + `jwt_secret.py` | 11 |
 | S3 bucket misconfiguration | `s3_bucket.py` | 4 |
-| Multi-cloud storage exposure | `cloud_storage.py` | 4 |
+| Multi-cloud deep storage (GCS / Azure / Spaces / OSS) | `cloud_storage.py` | 14 |
 | Cloud IMDS SSRF | `ssrf_imds.py` | 2 |
 | IAM privilege escalation | `iam_privesc.py` | 15 techniques |
 | Secret / credential exposure | `secret_scan.py` | 10 kinds |
@@ -109,10 +109,19 @@ Misconfiguration**.
 | `s3-bucket-public-object` | Individual objects readable anonymously |
 | `s3-bucket-public-writable` | Bucket accepts anonymous writes (reported, not performed) |
 
+The same scanner serves the two providers that implement the S3 REST API -
+**DigitalOcean Spaces** and **Alibaba Cloud OSS** - by parameterizing the
+endpoint host on `S3BucketTarget` (`provider` / `endpoint_host`). Their
+findings use the `do-spaces-bucket-*` and `oss-bucket-*` prefixes with the
+same four checks and the same severity tiers; Alibaba's canned
+`<Grant>public-read-write</Grant>` ACL dialect is recognised alongside AWS's
+`AllUsers` / `AuthenticatedUsers` group URIs.
+
 ## 5. Multi-cloud storage — `scanners/cloud_storage.py`
 
-AWS S3 / Google Cloud Storage / Azure Blob enumeration and open-access
-detection.
+Two layers. **Enumeration** (`CloudStorageScanner`) generates candidate names
+(`cloud_enum`-style) and probes AWS S3 / GCS / Azure Blob for existence and
+open access:
 
 | `category` | What it catches |
 |------------|-----------------|
@@ -120,6 +129,33 @@ detection.
 | `cloud-storage-gcp-bucket-open` | Open Google Cloud Storage bucket |
 | `cloud-storage-azure-account` | Discoverable Azure storage account |
 | `cloud-storage-azure-blob-open` | Open Azure Blob container |
+
+**Deep analysis** (`CloudBucketScanner`) takes one concrete reference - either
+scraped from the target's HTML/JS by discovery or handed over from the
+enumeration pass - and runs the non-AWS counterpart of the `s3_bucket` checks.
+Reference parsing lives in `core/cloud_refs.py` (`gs://`,
+`storage.googleapis.com`, `*.blob.core.windows.net`, `*.digitaloceanspaces.com`
+incl. the `.cdn.` edge host, `oss://`, `*.oss-<region>.aliyuncs.com`).
+
+| `category` | Severity | What it catches |
+|------------|----------|-----------------|
+| `gcs-bucket-public-listing` | high | Anonymous XML-API listing of a GCS bucket |
+| `gcs-bucket-public-object` | medium | GCS object readable anonymously |
+| `gcs-bucket-public-iam` | medium | Bucket IAM policy readable anonymously and granting `allUsers` / `allAuthenticatedUsers` |
+| `gcs-bucket-public-writable` | critical | Public member holds a write-capable role (opt-in, inferred) |
+| `azure-blob-public-listing` | high | Anonymous container listing |
+| `azure-blob-public-object` | medium | Blob readable without credentials or a SAS |
+| `azure-blob-public-acl` | medium | Container ACL readable anonymously |
+| `azure-blob-public-writable` | critical | Stored access policy grants write/create/add/delete (opt-in, inferred) |
+| `do-spaces-bucket-*` | high → critical | The four S3 checks against a DigitalOcean Space |
+| `oss-bucket-*` | high → critical | The four S3 checks against an Alibaba OSS bucket |
+
+Every path is a read-only GET. The `*-public-writable` tier is **never**
+produced on an automatic scan: it is gated behind the same default-off
+`--confirm-s3-writes` flag the S3 scanner uses, and asking for it without the
+flag raises `ScannerConfirmationError` before any request is sent. Writability
+is only *inferred* from an anonymously readable IAM policy / ACL - no PUT or
+DELETE is ever issued.
 
 ## 6. Cloud IMDS SSRF — `scanners/ssrf_imds.py`
 

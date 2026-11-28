@@ -17,6 +17,7 @@ import wily.cli.commands.scan_all as scan_all
 from wily.recon.api_discovery import DiscoveryReport
 from wily.risk.triggers import FollowUp
 from wily.scanners.base import Finding
+from wily.scanners.cloud_storage import CloudBucketTarget
 
 
 def _finding(category, asset):
@@ -161,3 +162,21 @@ def test_already_scanned_pairs_are_skipped(monkeypatch):
         [fu], token="t", scanned={("jwt_tamper", "https://x/orders")}
     )
     assert findings == []  # deduped out before running
+
+
+def test_cloud_permcheck_reruns_the_right_scanner_with_confirm_writes(monkeypatch):
+    # A non-AWS stash entry holds a CloudBucketTarget and an engine *factory*,
+    # so the follow-up must dispatch to CloudBucketScanner (not the S3 one) and
+    # ask for the write inference explicitly.
+    monkeypatch.setattr(scan_all, "CloudBucketScanner", _FakeScanner)
+    target = CloudBucketTarget.from_reference("gs://victim")
+    s3_targets = {"gs://victim": (lambda host: object(), target)}
+    fu = FollowUp("s3_permcheck", "gs://victim", "public -> check writable")
+    findings, scanned = _run([fu], s3_targets=s3_targets)
+    assert [f.category for f in findings] == ["deep-result"]
+    assert _FakeScanner.last_kwargs.get("confirm_writes") is True
+    assert "engine_factory" in _FakeScanner.last_kwargs
+    assert ("s3_permcheck", "gs://victim") in scanned
+    # The stashed target itself is left untouched (replace() returns a copy),
+    # so a later re-run still starts from the read-only default.
+    assert target.check_writes is False

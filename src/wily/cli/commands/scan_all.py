@@ -19,7 +19,7 @@ import logging
 import re
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -27,6 +27,7 @@ from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
+from wily.core.cloud_refs import parse_cloud_ref
 from wily.core.oob_canary import OOBCanaryServer
 from wily.core.oob_interaction import ExternalOOBClient
 from wily.core.rate_limiter import AdaptiveRateLimiter
@@ -79,7 +80,12 @@ from wily.scanners.authz_bypass import (
 )
 from wily.scanners.base import Finding, ScannerConfirmationError, run_scanner
 from wily.scanners.bola import BolaTester, Identity
-from wily.scanners.cloud_storage import CloudStorageScanner, CloudStorageTarget
+from wily.scanners.cloud_storage import (
+    CloudBucketScanner,
+    CloudBucketTarget,
+    CloudStorageScanner,
+    CloudStorageTarget,
+)
 from wily.scanners.cookie_flags import CookieFlagsScanner, CookieFlagsTarget
 from wily.scanners.exposure_scan import ExposureScanner, ExposureTarget
 from wily.scanners.http_engine import HttpEngine
@@ -1706,6 +1712,28 @@ async def _run_cloud_scanners(
         except Exception as e:
             console.print(f"[yellow]    [!][/yellow] S3 scan failed for {bucket}: {e}")
 
+    # ---- Multi-cloud deep storage (GCS / Azure Blob / Spaces / OSS) ----
+    # The same reference list, minus the AWS entries the loop above handled:
+    # any GCS / Azure / DigitalOcean Spaces / Alibaba OSS bucket the target
+    # references in its HTML or JS gets the deep read-only treatment too, so a
+    # plain `wily scan <domain>` covers all five providers rather than AWS
+    # alone. Write inference stays off (confirm_writes=False).
+    non_aws_refs: list[str] = list(discovered_s3_refs)
+    if imported and imported.s3_links:
+        non_aws_refs += imported.s3_links
+    # An endpoint can itself be a storage URL; the S3 loop above filtered those
+    # with ``extract_bucket_name``, which only recognises AWS.
+    non_aws_refs += [ep for ep in endpoints if parse_cloud_ref(ep)]
+    await _run_cloud_bucket_scanners(
+        all_findings=all_findings,
+        scanned=scanned,
+        cloud_scan_targets=s3_scan_targets,
+        refs=tuple(non_aws_refs),
+        scope=scope,
+        allow_local=allow_local,
+        rate_limiter=rate_limiter,
+    )
+
     # ---- Secrets / API-key exposure ------------------------------------
     secret_sources: list[SecretSource] = []
     # Observed auth tokens from an imported capture are themselves exposed
@@ -1935,6 +1963,80 @@ async def _run_cloud_scanners(
             console.print(f"[yellow]    [!][/yellow] Exposure scan failed for {host}: {e}")
 
 
+async def _run_cloud_bucket_scanners(
+    *,
+    all_findings: list,
+    scanned: set,
+    cloud_scan_targets: dict,
+    refs: tuple[str, ...],
+    scope: ScopeManager | None,
+    allow_local: bool,
+    rate_limiter,
+) -> None:
+    """Deep-scan every non-AWS object-storage reference in ``refs``.
+
+    AWS references are skipped here - they go through the dedicated
+    ``s3_bucket`` scanner in :func:`_run_cloud_scanners`. Everything else
+    (GCS, Azure Blob, DigitalOcean Spaces, Alibaba OSS) is parsed to a concrete
+    bucket/container by ``parse_cloud_ref`` and handed to
+    :class:`CloudBucketScanner`, which reuses the S3 listing/ACL logic for the
+    two S3-API-compatible providers.
+
+    Read-only: ``confirm_writes`` stays False, so the critical write-inference
+    finding is never produced on an automatic scan; the finding-driven
+    ``s3_permcheck`` follow-up is the only path that enables it, and only when
+    ``--confirm-s3-writes`` was passed. Each target is isolated in its own
+    try/except so one bad reference cannot abort the scan.
+    """
+    if not refs:
+        return
+    # One cached factory for the whole pass: each provider host gets its own
+    # ScopeManager, so an engine built for storage.googleapis.com can never be
+    # used to reach anything else.
+    factory = _provider_engine_factory(allow_local, rate_limiter)
+    seen: set[str] = set()
+    for ref in refs:
+        target = CloudBucketTarget.from_reference(ref)
+        if target is None:
+            continue  # not a recognised non-AWS storage reference
+        asset = target.ref.asset
+        if asset in seen:
+            continue
+        seen.add(asset)
+        if (
+            scope is not None
+            and scope.has_bucket_scope
+            and not scope.is_bucket_in_scope(target.ref.bucket)
+        ):
+            console.print(
+                f"[yellow]    [!][/yellow] Cloud bucket out of scope, skipped: {asset}"
+            )
+            continue
+        try:
+            found = await run_scanner(
+                CloudBucketScanner(
+                    scope_manager=scope,
+                    engine_factory=factory,
+                    confirm_writes=False,
+                ),
+                target,
+            )
+            all_findings += found
+            scanned.add(("cloud_bucket", asset))
+            # Stash for the write-permission follow-up, keyed by the finding
+            # asset exactly as the S3 path does.
+            cloud_scan_targets[asset] = (factory, target)
+            if found:
+                console.print(
+                    f"[cyan]    [*][/cyan] {target.ref.provider} {asset}: "
+                    f"{len(found)} finding(s)."
+                )
+        except Exception as e:
+            console.print(
+                f"[yellow]    [!][/yellow] Cloud storage scan failed for {asset}: {e}"
+            )
+
+
 def _provider_engine_factory(allow_local: bool, rate_limiter, timeout: float = 10.0):
     """Return ``factory(host) -> HttpEngine`` that builds (and caches) one
     scope-to-that-host engine per provider host. Each engine's own ScopeManager
@@ -2021,6 +2123,10 @@ async def _run_cloud_enum(
     factory = _provider_engine_factory(allow_local, rate_limiter, timeout=5.0)
     enum_scanner = CloudStorageScanner(engine_factory=factory)
     aws_hits: set[str] = set()
+    # Non-AWS existence hits, handed to the deep CloudBucketScanner below the
+    # same way AWS hits are handed to the deep s3_bucket scanner.
+    gcp_hits: set[str] = set()
+    azure_hits: set[tuple[str, str]] = set()  # (account, container)
 
     # Bounded concurrency, higher than the discovery pipeline's default (15):
     # candidates are independent per-host probes across three separate cloud
@@ -2044,8 +2150,18 @@ async def _run_cloud_enum(
         all_findings += found
         scanned.add(("cloud_storage_enum", name))
         for f in found:
-            if f.evidence.get("provider") == "aws":
+            provider = f.evidence.get("provider")
+            if provider == "aws":
                 aws_hits.add(f.evidence.get("bucket") or name)
+            elif provider == "gcp":
+                gcp_hits.add(f.evidence.get("bucket") or name)
+            elif provider == "azure":
+                account = f.evidence.get("account")
+                container = f.evidence.get("container")
+                # Only a located container can be analysed deeply; a bare
+                # account hit has no container to list.
+                if account and container:
+                    azure_hits.add((account, container))
             console.print(
                 f"[cyan]    [*][/cyan] {f.category}: {f.asset}"
             )
@@ -2074,6 +2190,25 @@ async def _run_cloud_enum(
                 )
         except Exception as e:
             console.print(f"[yellow]    [!][/yellow] s3_bucket deep scan failed for {bucket}: {e}")
+
+    # Auto hand-off for the non-AWS providers: every GCS bucket and every open
+    # Azure container the enum found gets the deep read-only analysis too.
+    deep_refs = [f"gs://{bucket}" for bucket in sorted(gcp_hits)]
+    deep_refs += [
+        f"https://{account}.blob.core.windows.net/{container}"
+        for account, container in sorted(azure_hits)
+    ]
+    await _run_cloud_bucket_scanners(
+        all_findings=all_findings,
+        scanned=scanned,
+        cloud_scan_targets=s3_scan_targets,
+        refs=tuple(deep_refs),
+        # No bucket scope here, exactly like the AWS hand-off above: the enum
+        # already decided these names are worth probing.
+        scope=None,
+        allow_local=allow_local,
+        rate_limiter=rate_limiter,
+    )
 
 
 def _bola_covered_assets(report) -> set[str]:
@@ -2146,15 +2281,31 @@ async def _run_followups(
                 scanned.add((fu.scanner, fu.asset))
                 console.print(f"[cyan]    [>][/cyan] ran bola on {fu.asset} — {fu.reason}")
             elif fu.scanner == "s3_permcheck" and fu.asset in s3_scan_targets:
-                engine, s3_target = s3_scan_targets[fu.asset]
-                all_findings += await run_scanner(
-                    S3BucketScanner(
-                        scope_manager=scope, http_engine=engine, confirm_writes=True
-                    ),
-                    s3_target,
-                )
+                # The stash holds (engine, S3BucketTarget) for AWS and
+                # (engine_factory, CloudBucketTarget) for the other four
+                # providers; both re-run with confirm_writes=True so the
+                # read-only, ACL/IAM-derived write inference runs now that a
+                # public finding justified it. Still no PUT/DELETE is sent.
+                http_or_factory, stashed = s3_scan_targets[fu.asset]
+                if isinstance(stashed, CloudBucketTarget):
+                    permcheck_scanner = CloudBucketScanner(
+                        scope_manager=scope,
+                        engine_factory=http_or_factory,
+                        confirm_writes=True,
+                    )
+                    stashed = replace(stashed, check_writes=True)
+                else:
+                    permcheck_scanner = S3BucketScanner(
+                        scope_manager=scope,
+                        http_engine=http_or_factory,
+                        confirm_writes=True,
+                    )
+                all_findings += await run_scanner(permcheck_scanner, stashed)
                 scanned.add((fu.scanner, fu.asset))
-                console.print(f"[cyan]    [>][/cyan] ran s3 permission-check on {fu.asset} — {fu.reason}")
+                console.print(
+                    f"[cyan]    [>][/cyan] ran storage permission-check on "
+                    f"{fu.asset} — {fu.reason}"
+                )
             else:
                 # No safe standalone run path here - surface it as a justified
                 # next step for the analyst.

@@ -90,3 +90,21 @@ def test_duplicate_scanner_asset_pairs_are_collapsed():
     out = derive_followups(findings, TriggerContext(has_token=True))
     # both findings map to jwt_tamper on the same asset -> one follow-up
     assert [fu.scanner for fu in out] == ["jwt_tamper"]
+
+
+def test_public_storage_triggers_permcheck_on_every_provider():
+    # The write/permission follow-up is the only path that enables the
+    # critical write inference, so it must be offered for all five providers -
+    # not AWS alone - and still only when the tester opted in.
+    for category, asset in (
+        ("s3-bucket-public-listing", "s3://victim"),
+        ("gcs-bucket-public-listing", "gs://victim"),
+        ("azure-blob-public-listing", "azure://acct/victim"),
+        ("do-spaces-bucket-public-acl", "do-spaces://victim"),
+        ("oss-bucket-public-acl", "oss://victim"),
+    ):
+        findings = [_finding(category, asset=asset)]
+        assert derive_followups(findings, TriggerContext()) == []
+        out = derive_followups(findings, TriggerContext(confirm_s3_writes=True))
+        assert [fu.scanner for fu in out] == ["s3_permcheck"], category
+        assert out[0].asset == asset

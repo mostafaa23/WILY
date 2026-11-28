@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from wily.core.cloud_refs import PUBLIC_BUCKET_CATEGORY_PREFIXES
+
 
 @dataclass(frozen=True)
 class FollowUp:
@@ -101,10 +103,14 @@ def derive_followups(findings: list, context: TriggerContext) -> list[FollowUp]:
         if category.startswith("cloud-ssrf") and context.has_canary:
             _add("ssrf_blind", asset, f"{category} -> confirm server-side request via OOB canary")
 
-        # A public S3 bucket (listing/object/ACL) -> the canonical "S3 public ->
-        # try read/permissions" deeper step: a read-only, ACL-derived check of
+        # A public bucket/container (listing/object/ACL) on ANY of the five
+        # supported providers -> the canonical "storage public -> try
+        # read/permissions" deeper step: a read-only, ACL/IAM-derived check of
         # whether unauthenticated writes/deletes would be accepted. Opt-in.
-        if category.startswith("s3-bucket-public") and context.confirm_s3_writes:
+        if (
+            category.startswith(PUBLIC_BUCKET_CATEGORY_PREFIXES)
+            and context.confirm_s3_writes
+        ):
             _add("s3_permcheck", asset, f"{category} -> check write/delete permissions (ACL-derived, read-only)")
 
         # Leaked cloud credentials -> IAM privilege-escalation analysis. Fires on

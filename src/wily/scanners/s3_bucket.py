@@ -1,9 +1,20 @@
-"""S3 bucket misconfiguration scanner.
+"""S3 (and S3-API-compatible) bucket misconfiguration scanner.
 
 Given a bucket reference (bare name, ``s3://bucket/key``, or
 ``*.s3*.amazonaws.com`` URL), checks for public bucket listing, public
 object read, and ACL/policy exposure granting ``AllUsers``/
 ``AuthenticatedUsers`` access.
+
+The same checks serve the providers that implement the S3 REST API -
+DigitalOcean Spaces and Alibaba Cloud OSS - because their
+``GET /`` listing and ``GET /?acl`` responses use the same XML surface. An
+:class:`S3BucketTarget` therefore carries a ``provider`` and an optional
+``endpoint_host``: set them and every request, finding asset and finding
+category is re-pointed at that provider, with the listing/ACL/write-inference
+logic and the severity tiers shared rather than duplicated. Alibaba OSS reports
+a canned-ACL element (``<Grant>public-read</Grant>``) instead of AWS's global
+group URIs, so :func:`S3BucketScanner._acl_public_grants` recognises both
+dialects.
 
 Safety: by default every request is a GET - never a PUT/DELETE, so the
 scanner can never mutate a third-party bucket. Write/delete exposure is
@@ -37,6 +48,11 @@ import re
 import secrets
 from dataclasses import dataclass
 
+from wily.core.cloud_refs import (
+    PROVIDER_AWS,
+    asset_scheme_for,
+    category_prefix_for,
+)
 from wily.core.scope_manager import ScopeManager, extract_bucket_name
 from wily.scanners.base import BaseScanner, Finding
 from wily.scanners.http_engine import HttpEngine
@@ -46,6 +62,11 @@ logger = logging.getLogger("wily.s3_bucket")
 # AWS canonical group URIs that mean "anyone" / "any AWS account".
 _ALL_USERS_URI = "http://acs.amazonaws.com/groups/global/AllUsers"
 _AUTH_USERS_URI = "http://acs.amazonaws.com/groups/global/AuthenticatedUsers"
+
+# Alibaba OSS's ACL dialect: the canned ACL is a bare <Grant> element rather
+# than a grantee URI, so "anyone" looks completely different in the XML.
+_OSS_PUBLIC_READ_RE = re.compile(r"<Grant>\s*public-read\s*</Grant>", re.IGNORECASE)
+_OSS_PUBLIC_WRITE_RE = re.compile(r"<Grant>\s*public-read-write\s*</Grant>", re.IGNORECASE)
 
 # How much of an ACL/policy/listing body is kept as evidence.
 _EVIDENCE_SNIPPET_LEN = 400
@@ -102,20 +123,93 @@ def s3_base_url(bucket: str, region: str | None = None) -> str:
     return f"https://{host}/{bucket}"
 
 
+def _listing_remediation(provider: str) -> str:
+    """Provider-specific fix for anonymous bucket listing."""
+    if provider == "digitalocean":
+        return (
+            "Set this Space's File Listing to 'Restricted' and remove any "
+            "public-read bucket ACL. Anonymous listing exposes every object key."
+        )
+    if provider == "alibaba":
+        return (
+            "Set this OSS bucket's ACL to 'Private' and enable Block Public "
+            "Access on the bucket. Anonymous listing exposes every object key."
+        )
+    return (
+        "Enable S3 Block Public Access at the account and bucket level, and "
+        "remove any bucket policy / ACL grant to AllUsers. Anonymous listing "
+        "exposes every object key."
+    )
+
+
+def _acl_remediation(provider: str) -> str:
+    """Provider-specific fix for an anonymously-readable, public bucket ACL."""
+    if provider == "digitalocean":
+        return (
+            "The Space's ACL is readable anonymously and grants a global group. "
+            "Remove the AllUsers/AuthenticatedUsers grants and keep the Space "
+            "private, exposing individual objects through signed URLs instead."
+        )
+    if provider == "alibaba":
+        return (
+            "The OSS bucket ACL is readable anonymously and is set to a public "
+            "canned ACL. Set the bucket ACL to 'Private' and serve any genuinely "
+            "public object through a signed URL or CDN instead."
+        )
+    return (
+        "The bucket ACL is world-readable and grants a global group. Remove "
+        "AllUsers/AuthenticatedUsers grants and disable ACLs (set Object "
+        "Ownership to 'Bucket owner enforced')."
+    )
+
+
 @dataclass
 class S3BucketTarget:
     """``bucket`` may be a name, an ``s3://`` URI or an S3 URL - it is
     normalised to the bucket name. ``sample_object_key`` enables the public
     object-read check when a concrete key is known (e.g. from a discovered
-    link)."""
+    link).
+
+    ``provider`` / ``endpoint_host`` re-point the whole scan at an
+    S3-API-compatible provider (DigitalOcean Spaces, Alibaba Cloud OSS):
+    ``endpoint_host`` is the host that serves the bucket there, and
+    ``provider`` drives the finding asset scheme and category prefix. The
+    defaults keep AWS behaviour byte-for-byte identical.
+    """
 
     bucket: str
     region: str | None = None
     sample_object_key: str | None = None
+    provider: str = PROVIDER_AWS
+    endpoint_host: str | None = None
 
     @property
     def name(self) -> str:
+        if self.provider != PROVIDER_AWS:
+            # Non-AWS references are parsed to a concrete bucket name upstream
+            # by ``parse_cloud_ref``; ``extract_bucket_name`` only speaks S3.
+            return self.bucket.strip().lower()
         return extract_bucket_name(self.bucket) or self.bucket.strip().lower()
+
+    @property
+    def base_url(self) -> str:
+        """Base URL for the bucket on this target's provider/endpoint."""
+        if not self.endpoint_host:
+            return s3_base_url(self.name, self.region)
+        host = self.endpoint_host
+        if host.startswith(self.name + "."):  # virtual-hosted
+            return f"https://{host}"
+        return f"https://{host}/{self.name}"
+
+    @property
+    def asset(self) -> str:
+        """Finding asset id, e.g. ``s3://bkt`` or ``do-spaces://bkt``."""
+        return f"{asset_scheme_for(self.provider)}://{self.name}"
+
+    @property
+    def category_prefix(self) -> str:
+        """Finding-category prefix, e.g. ``s3-bucket`` or ``oss-bucket``."""
+        return category_prefix_for(self.provider)
 
 
 class S3BucketScanner(BaseScanner):
@@ -150,7 +244,12 @@ class S3BucketScanner(BaseScanner):
 
     @staticmethod
     def _snippet(body: str) -> str:
-        return (body or "")[:_EVIDENCE_SNIPPET_LEN]
+        """Length-capped evidence snippet, with any secret-looking assignment
+        in the XML masked (a listing body can contain object keys or metadata
+        that embed credentials)."""
+        from wily.scanners.exposure_scan import mask_markup_snippet
+
+        return mask_markup_snippet(body, _EVIDENCE_SNIPPET_LEN)
 
     def run(self, target: S3BucketTarget) -> list[Finding]:
         bucket = target.name
@@ -166,7 +265,13 @@ class S3BucketScanner(BaseScanner):
         ):
             return findings
 
-        base = s3_base_url(bucket, target.region)
+        # Provider-aware naming: AWS keeps "s3://<bucket>" / "s3-bucket-*",
+        # while an S3-compatible provider gets its own asset scheme and
+        # category prefix from the same shared tables.
+        base = target.base_url
+        asset = target.asset
+        cat = target.category_prefix
+        provider = target.provider
 
         # --- Check 1: anonymous bucket listing -----------------------------
         list_resp = self._get(base if base.endswith("/") else base + "/")
@@ -175,22 +280,20 @@ class S3BucketScanner(BaseScanner):
         ):
             findings.append(
                 Finding(
-                    asset=f"s3://{bucket}",
-                    category="s3-bucket-public-listing",
+                    asset=asset,
+                    category=f"{cat}-public-listing",
                     severity="high",
                     confidence=0.9,
                     discovery_source="scanner",
                     evidence={
+                        "provider": provider,
                         "bucket": bucket,
+                        "endpoint": base,
                         "check": "anonymous_list",
                         "status": list_resp.status_code,
                         "response_snippet": self._snippet(list_resp.text),
                     },
-                    remediation=(
-                        "Enable S3 Block Public Access at the account and bucket "
-                        "level, and remove any bucket policy / ACL grant to "
-                        "AllUsers. Anonymous listing exposes every object key."
-                    ),
+                    remediation=_listing_remediation(provider),
                 )
             )
 
@@ -201,12 +304,13 @@ class S3BucketScanner(BaseScanner):
             if obj_resp is not None and obj_resp.status_code == 200:
                 findings.append(
                     Finding(
-                        asset=f"s3://{bucket}/{target.sample_object_key.lstrip('/')}",
-                        category="s3-bucket-public-object",
+                        asset=f"{asset}/{target.sample_object_key.lstrip('/')}",
+                        category=f"{cat}-public-object",
                         severity="high",
                         confidence=0.85,
                         discovery_source="scanner",
                         evidence={
+                            "provider": provider,
                             "bucket": bucket,
                             "object_key": target.sample_object_key,
                             "check": "anonymous_object_read",
@@ -215,8 +319,8 @@ class S3BucketScanner(BaseScanner):
                         remediation=(
                             "Make the object private (remove the public-read ACL "
                             "/ policy) unless it is intended to be world-readable; "
-                            "serve genuinely public assets via CloudFront with an "
-                            "origin access identity instead of a public bucket."
+                            "serve genuinely public assets through a CDN with a "
+                            "restricted origin instead of a public bucket."
                         ),
                     )
                 )
@@ -225,31 +329,25 @@ class S3BucketScanner(BaseScanner):
         acl_resp = self._get(f"{base.rstrip('/')}/?acl")
         acl_status = acl_resp.status_code if acl_resp is not None else None
         acl_body = (acl_resp.text or "") if acl_resp is not None else ""
-        acl_public = acl_status == 200 and (
-            _ALL_USERS_URI in acl_body or _AUTH_USERS_URI in acl_body
-        )
-        if acl_public:
+        grants = self._acl_public_grants(acl_body) if acl_status == 200 else {}
+        if acl_status == 200 and any(grants.values()):
             findings.append(
                 Finding(
-                    asset=f"s3://{bucket}",
-                    category="s3-bucket-public-acl",
+                    asset=asset,
+                    category=f"{cat}-public-acl",
                     severity="medium",
                     confidence=0.8,
                     discovery_source="scanner",
                     evidence={
+                        "provider": provider,
                         "bucket": bucket,
+                        "endpoint": f"{base.rstrip('/')}/?acl",
                         "check": "anonymous_acl_read",
                         "status": acl_status,
-                        "grants_all_users": _ALL_USERS_URI in acl_body,
-                        "grants_authenticated_users": _AUTH_USERS_URI in acl_body,
+                        **grants,
                         "response_snippet": self._snippet(acl_body),
                     },
-                    remediation=(
-                        "The bucket ACL is world-readable and grants a global "
-                        "group. Remove AllUsers/AuthenticatedUsers grants and "
-                        "disable ACLs (set Object Ownership to 'Bucket owner "
-                        "enforced')."
-                    ),
+                    remediation=_acl_remediation(provider),
                 )
             )
 
@@ -260,30 +358,32 @@ class S3BucketScanner(BaseScanner):
             if writable:
                 findings.append(
                     Finding(
-                        asset=f"s3://{bucket}",
-                        category="s3-bucket-public-writable",
+                        asset=asset,
+                        category=f"{cat}-public-writable",
                         severity="critical",
                         confidence=0.75,
                         discovery_source="scanner",
                         evidence={
+                            "provider": provider,
                             "bucket": bucket,
                             "check": "write_permission_inferred_from_acl",
-                            "grants_all_users": _ALL_USERS_URI in acl_body,
+                            **grants,
                             "inferred_write_grant": writable,
                             "note": (
                                 "Writability inferred from a WRITE/WRITE_ACP grant "
-                                "to a global group in the bucket ACL. NO PUT or "
-                                "DELETE was sent - this is a read-derived "
-                                "permission check only."
+                                "to a global group (or a public-read-write canned "
+                                "ACL) in the bucket ACL. NO PUT or DELETE was "
+                                "sent - this is a read-derived permission check "
+                                "only."
                             ),
                             "response_snippet": self._snippet(acl_body),
                         },
                         remediation=(
-                            "A global group has WRITE access: anyone can upload, "
-                            "overwrite or delete objects (defacement / malware "
-                            "hosting / data destruction). Remove the WRITE / "
-                            "WRITE_ACP grant immediately and enable Block Public "
-                            "Access."
+                            "A public principal has WRITE access: anyone can "
+                            "upload, overwrite or delete objects (defacement / "
+                            "malware hosting / data destruction). Remove the "
+                            "public write grant immediately and block public "
+                            "access at the bucket and account level."
                         ),
                     )
                 )
@@ -307,7 +407,7 @@ class S3BucketScanner(BaseScanner):
                     "marker PUT and an immediate DELETE.",
                     bucket,
                 )
-                findings += self._run_active_lab_write(bucket, base)
+                findings += self._run_active_lab_write(bucket, base, target)
 
         return findings
 
@@ -383,7 +483,9 @@ class S3BucketScanner(BaseScanner):
             cleanup_ok=cleanup_ok,
         )
 
-    def _run_active_lab_write(self, bucket: str, base: str) -> list[Finding]:
+    def _run_active_lab_write(
+        self, bucket: str, base: str, target: S3BucketTarget
+    ) -> list[Finding]:
         """Run the gated marker PUT/DELETE and, only on a confirmed write,
         emit an active-confirmation ``s3-bucket-public-writable`` finding whose
         evidence is distinct from the read-only ACL inference."""
@@ -396,6 +498,7 @@ class S3BucketScanner(BaseScanner):
 
         cleanup_failed = not result.cleanup_ok
         evidence: dict = {
+            "provider": target.provider,
             "bucket": bucket,
             "check": "write_permission_confirmed_active_lab_put",
             "active_probe": True,
@@ -428,8 +531,8 @@ class S3BucketScanner(BaseScanner):
 
         return [
             Finding(
-                asset=f"s3://{bucket}",
-                category="s3-bucket-public-writable",
+                asset=target.asset,
+                category=f"{target.category_prefix}-public-writable",
                 severity="critical",
                 confidence=0.95,
                 discovery_source="scanner",
@@ -451,17 +554,43 @@ class S3BucketScanner(BaseScanner):
         ]
 
     @staticmethod
+    def _acl_public_grants(acl_body: str) -> dict[str, bool]:
+        """Which "anyone" grants an anonymously-readable ACL body contains.
+
+        Understands both dialects the S3 API family uses:
+          * AWS / DigitalOcean Spaces - a ``<Grantee>`` carrying the canonical
+            ``AllUsers`` / ``AuthenticatedUsers`` group URI, so the two are
+            reported separately (world-readable vs any-authenticated-account).
+          * Alibaba Cloud OSS - a canned ``<Grant>public-read</Grant>`` (or
+            ``public-read-write``) element with no grantee URI at all.
+
+        Returns an all-False map when the ACL is readable but grants nothing
+        public, so the caller can tell "no public grant" from "no ACL".
+        """
+        body = acl_body or ""
+        return {
+            "grants_all_users": _ALL_USERS_URI in body,
+            "grants_authenticated_users": _AUTH_USERS_URI in body,
+            "grants_canned_public_read": bool(
+                _OSS_PUBLIC_READ_RE.search(body) or _OSS_PUBLIC_WRITE_RE.search(body)
+            ),
+        }
+
+    @staticmethod
     def _acl_grants_write(acl_body: str) -> list[str]:
-        """Return the write-type permissions granted to a global group, read
+        """Return the write-type permissions granted to a public principal, read
         straight from the ACL XML. Never sends a request."""
         if not acl_body:
             return []
         granted: list[str] = []
+        # Alibaba OSS canned ACL: "public-read-write" IS the write grant.
+        if _OSS_PUBLIC_WRITE_RE.search(acl_body):
+            granted.append("public-read-write")
         # Each <Grant> pairs a <Grantee> (may be a global group URI) with a
         # <Permission>. A simple, dependency-free scan: for every global-group
         # URI occurrence, look at the permissions near it.
         if _ALL_USERS_URI not in acl_body and _AUTH_USERS_URI not in acl_body:
-            return []
+            return granted
         for perm in ("WRITE_ACP", "WRITE", "FULL_CONTROL"):
             # The permission text appears in the same <Grant> block as the
             # global-group grantee. We treat any WRITE*/FULL_CONTROL alongside a

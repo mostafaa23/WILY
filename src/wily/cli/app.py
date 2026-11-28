@@ -145,11 +145,13 @@ def scan_command(
     confirm_s3_writes: bool = typer.Option(
         False, "--confirm-s3-writes/--no-s3-writes",
         help=(
-            "Report S3 write/delete exposure. OFF by default (safe). This flag "
-            "only READS the bucket ACL/policy and infers writability from a "
-            "public WRITE grant - it never sends a PUT/DELETE itself. (The "
-            "separate --s3-lab-write flag below DOES send a real PUT/DELETE; "
-            "this one does not.)"
+            "Report object-storage write/delete exposure on every supported "
+            "provider (AWS S3, Google Cloud Storage, Azure Blob, DigitalOcean "
+            "Spaces, Alibaba OSS). OFF by default (safe). This flag only READS "
+            "the bucket ACL / IAM policy and infers writability from a public "
+            "write grant - it never sends a PUT/DELETE itself. (The separate "
+            "--s3-lab-write flag below DOES send a real PUT/DELETE; this one "
+            "does not.)"
         ),
     ),
     s3_lab_write: bool = typer.Option(

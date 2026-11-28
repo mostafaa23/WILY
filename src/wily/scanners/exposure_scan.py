@@ -553,6 +553,24 @@ def mask_secrets(text: str) -> str:
     return _ASSIGNMENT_RE.sub(_mask_assignment, masked)
 
 
+def mask_markup_snippet(body: str, max_len: int) -> str:
+    """A length-capped, secret-masked snippet of an XML/JSON response body.
+
+    ``mask_secrets`` finds ``key=value`` pairs whose value runs to the next
+    whitespace, which is exactly what an XML or JSON body does not have: in
+    ``<x>aws_secret_key=AKIA...</x>`` the "value" would swallow the rest of the
+    document, so an earlier harmless assignment can shadow a real secret and
+    leave it unmasked. Treating ``<``/``>`` as delimiters (and collapsing
+    whitespace afterwards) makes each value terminate at its own tag boundary,
+    so every assignment is judged on its own key. The snippet is evidence, not
+    a byte-exact copy, so the normalised whitespace costs nothing.
+    """
+    raw = (body or "")[: max_len * 4]
+    delimited = raw.replace("<", " <").replace(">", "> ")
+    collapsed = re.sub(r"\s+", " ", mask_secrets(delimited)).strip()
+    return collapsed[:max_len]
+
+
 def redacted_snippet(kind: str, body: str) -> str | None:
     """A short, secret-free snippet for the finding, or ``None`` for the kinds
     whose body *is* the secret (dotenv / actuator env / leaked source)."""

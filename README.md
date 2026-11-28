@@ -27,9 +27,12 @@ also exposes several of them as focused standalone subcommands:
    endpoints to reveal server-side request forgery.
 6. **Endpoint & parameter discovery** — OpenAPI, JavaScript and wordlist-based
    asset discovery feeding the scan queue.
-7. **Cloud storage enumeration** — `cloud_enum`-style AWS S3 / Azure Blob /
-   GCP bucket name generation and probing, with automatic hand-off of live
-   S3 buckets to the deep bucket-misconfiguration scan.
+7. **Cloud storage enumeration & deep analysis** — `cloud_enum`-style AWS S3 /
+   Azure Blob / GCP bucket name generation and probing, plus deep read-only
+   listing / object / ACL-IAM analysis of every bucket the target references
+   across five providers (AWS S3, Google Cloud Storage, Azure Blob,
+   DigitalOcean Spaces, Alibaba Cloud OSS), with automatic hand-off of live
+   buckets to the deep misconfiguration scan.
 8. **Triage, ranking & reporting** — endpoint-aware de-duplication, contextual
    risk scoring driven by the actual evidence, a sensitivity scorer that tells
    a real leak from a public catalog response, an analyst feedback loop, and
