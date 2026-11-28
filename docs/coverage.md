@@ -142,20 +142,20 @@ incl. the `.cdn.` edge host, `oss://`, `*.oss-<region>.aliyuncs.com`).
 | `gcs-bucket-public-listing` | high | Anonymous XML-API listing of a GCS bucket |
 | `gcs-bucket-public-object` | medium | GCS object readable anonymously |
 | `gcs-bucket-public-iam` | medium | Bucket IAM policy readable anonymously and granting `allUsers` / `allAuthenticatedUsers` |
-| `gcs-bucket-public-writable` | critical | Public member holds a write-capable role (opt-in, inferred) |
+| `gcs-bucket-public-writable` | critical | Public member holds a write-capable role (inferred) |
 | `azure-blob-public-listing` | high | Anonymous container listing |
 | `azure-blob-public-object` | medium | Blob readable without credentials or a SAS |
 | `azure-blob-public-acl` | medium | Container ACL readable anonymously |
-| `azure-blob-public-writable` | critical | Stored access policy grants write/create/add/delete (opt-in, inferred) |
+| `azure-blob-public-writable` | critical | Stored access policy grants write/create/add/delete (inferred) |
 | `do-spaces-bucket-*` | high → critical | The four S3 checks against a DigitalOcean Space |
 | `oss-bucket-*` | high → critical | The four S3 checks against an Alibaba OSS bucket |
 
-Every path is a read-only GET. The `*-public-writable` tier is **never**
-produced on an automatic scan: it is gated behind the same default-off
-`--confirm-s3-writes` flag the S3 scanner uses, and asking for it without the
-flag raises `ScannerConfirmationError` before any request is sent. Writability
-is only *inferred* from an anonymously readable IAM policy / ACL - no PUT or
-DELETE is ever issued.
+Every path is a read-only GET. The `*-public-writable` tier **is** produced on
+an automatic scan: `--confirm-s3-writes` (shared with the S3 scanner) is **ON
+by default**, so writability is reported whenever a public write grant is
+found; pass `--no-s3-writes` to suppress the tier. Writability is only
+*inferred* from an anonymously readable IAM policy / ACL - no PUT or DELETE is
+ever issued.
 
 ## 6. Cloud IMDS SSRF — `scanners/ssrf_imds.py`
 
