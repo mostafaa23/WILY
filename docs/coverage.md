@@ -349,11 +349,11 @@ also leaks absolute file paths, framework/package versions, or secret-looking
 values. Evidence is redaction-safe: only the matched signature types plus a
 short, secret-masked snippet are stored — never the full leaked body.
 
-**Active probe (opt-in, gated).** `--verbose-error-probe` (default OFF) sends
+**Active probe (ON by default).** `--verbose-error-probe` (default ON) sends
 ONE benign malformed value (e.g. `[]` / a stray quote) to a single discovered
 parameter to see whether the app responds with a provoked trace — one extra
-request per endpoint, scope- and rate-respecting. Requested without the flag it
-raises `ScannerConfirmationError`; the automatic scan never reaches it.
+request per endpoint, scope- and rate-respecting. Pass `--no-verbose-error-probe`
+to disable the active part; the always-on passive detection still runs.
 
 ---
 

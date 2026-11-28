@@ -178,23 +178,24 @@ def scan_command(
         ),
     ),
     verbose_error_probe: bool = typer.Option(
-        False, "--verbose-error-probe/--no-verbose-error-probe",
+        True, "--verbose-error-probe/--no-verbose-error-probe",
         help=(
-            "Enable the OPT-IN active verbose-error / debug-exposure probe. OFF "
-            "by default. The automatic scan already detects leaked stack traces "
-            "and framework debug pages passively (read-only GET) and needs no "
-            "flag; this flag additionally sends ONE benign malformed value "
-            "(e.g. [] or a stray quote) to a discovered parameter to see if the "
-            "app responds with a provoked stack trace."
+            "Active verbose-error / debug-exposure probe. ON by default. Passive "
+            "detection of leaked stack traces and framework debug pages always "
+            "runs (read-only GET); this additionally sends ONE benign malformed "
+            "value (e.g. [] or a stray quote) to a discovered parameter to see "
+            "if the app responds with a provoked stack trace. Pass "
+            "--no-verbose-error-probe to disable the active part."
         ),
     ),
     use_rules: bool = typer.Option(
-        False, "--rules/--no-rules",
+        True, "--rules/--no-rules",
         help=(
             "Also run the declarative YAML rules (src/wily/templates/rules) "
-            "alongside the code scanners. OFF by default; see "
+            "alongside the code scanners. ON by default; see "
             "`wily templates list` for the loaded rules. Read-only, and "
-            "findings dedupe against the equivalent code scanners."
+            "findings dedupe against the equivalent code scanners. Pass "
+            "--no-rules to skip them."
         ),
     ),
     probe_live: bool = typer.Option(
