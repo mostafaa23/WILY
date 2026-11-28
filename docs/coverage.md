@@ -33,6 +33,7 @@ they reach a report.
 | Token / session-ID randomness | `token_entropy.py` | 3 |
 | HTTP security headers | `security_headers.py` | 1 (grouped per origin) |
 | Insecure cookie flags | `cookie_flags.py` | 4 (grouped per origin) |
+| Exposed config / listings / default pages | `exposure_scan.py` | 10 kinds, 18 bounded probes |
 | Declarative YAML rules | `templates/rules/` | 3 |
 
 ---
@@ -238,6 +239,47 @@ Coverage limits (also stated in the evidence): only the origin root's final
 response after redirects is inspected. Repeated `Set-Cookie` headers are read
 unfolded from `HttpResponse.set_cookies`; if that is unavailable the folded
 header is split and the evidence says so.
+
+## 16. Exposed config / directory listing / default pages — `scanners/exposure_scan.py`
+
+`security-misconfig-exposure-<kind>` — **one finding per confirmed hit**. Maps
+to **OWASP A02 — Security Misconfiguration**. A bounded, targeted list of 18
+read-only GET/HEAD probes per origin (`MAX_PROBES = 20`), never a fuzzing
+wordlist, all sent through the scope-enforcing `HttpEngine`.
+
+| `category` | What it catches | Severity |
+|------------|-----------------|----------|
+| `…-exposure-dotenv` | `.env` / `.env.bak` served from the web root | critical |
+| `…-exposure-git` | exposed `.git/config` / `.git/HEAD` | high |
+| `…-exposure-actuator` | Spring Boot `/actuator/env` (high) and `/actuator/heapdump` (critical) | high / critical |
+| `…-exposure-source-backup` | editor leftover serving PHP source (`config.php~`) | high |
+| `…-exposure-dirlisting` | autoindex at `/`, `/uploads/`, `/backup/` | medium |
+| `…-exposure-phpinfo` | `phpinfo.php` diagnostic page | medium |
+| `…-exposure-server-status` | Apache `/server-status`, `/server-info` | medium |
+| `…-exposure-archive` | `backup.zip` download (HEAD only) | medium |
+| `…-exposure-swagger` | `swagger.json` / `openapi.json` / `/swagger-ui/` | low |
+| `…-exposure-ds-store` | `.DS_Store` directory index | low |
+
+**A 200 is never enough.** Every hit needs two independent confirmations:
+
+1. **Content verification** per probe — `KEY=VALUE` lines in a non-HTML body
+   for `.env`, `[core]` for a git config, `ref:` (or a detached-HEAD SHA-1)
+   for `.git/HEAD`, `Index of /` *plus* a parent-directory link for a listing,
+   `PHP Version` *plus* a phpinfo table marker, Apache's own `mod_status` /
+   `mod_info` markup, `propertySources`/`activeProfiles` JSON for the
+   actuator, an `openapi`/`swagger` key in parseable JSON/YAML, the `Bud1`
+   magic bytes for `.DS_Store`, a literal `<?php` for leaked source, and a
+   binary content-type with a plausible size (HEAD only) for a heap dump or
+   an archive.
+2. **A soft-404 baseline** — one GET of a random nonexistent path records what
+   the origin serves for "not found"; any probe response at least
+   `SOFT_404_SIMILARITY` (0.9) similar to that body is discarded, so a
+   catch-all origin that answers 200 + HTML for everything produces nothing.
+
+Evidence is redaction-safe by construction: for `.env`, `/actuator/env` and
+leaked source **no body text is stored at all** — only the matched key /
+property-source *names*. Other kinds store a short snippet with URL
+credentials and secret-looking assignments masked.
 
 ---
 

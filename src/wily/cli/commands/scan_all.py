@@ -81,6 +81,7 @@ from wily.scanners.base import Finding, ScannerConfirmationError, run_scanner
 from wily.scanners.bola import BolaTester, Identity
 from wily.scanners.cloud_storage import CloudStorageScanner, CloudStorageTarget
 from wily.scanners.cookie_flags import CookieFlagsScanner, CookieFlagsTarget
+from wily.scanners.exposure_scan import ExposureScanner, ExposureTarget
 from wily.scanners.http_engine import HttpEngine
 from wily.scanners.iam_clue_scan import (
     IamClueScanner,
@@ -1868,6 +1869,28 @@ async def _run_cloud_scanners(
                 )
         except Exception as e:
             console.print(f"[yellow]    [!][/yellow] Cookie flags scan failed for {host}: {e}")
+
+    # ---- Exposed config / directory listing / default pages ---------------
+    # Always-on and read-only: a BOUNDED list of GET/HEAD probes per host
+    # (.env, .git, autoindex, phpinfo, Apache status, Spring actuators,
+    # swagger/openapi, .DS_Store, backup leftovers) against host_origin[host].
+    # Every hit is confirmed by response CONTENT and checked against a
+    # random-path soft-404 baseline, so a catch-all 200 produces nothing.
+    for host in hosts:
+        try:
+            found = await run_scanner(
+                ExposureScanner(scope_manager=scope, http_engine=http_engine),
+                ExposureTarget(origin=host_origin[host]),
+            )
+            all_findings += found
+            scanned.add(("exposure_scan", host))
+            if found:
+                console.print(
+                    f"[cyan]    [*][/cyan] Exposed config/default pages on {host}: "
+                    f"{len(found)} confirmed ({', '.join(sorted({f.evidence.get('kind', '?') for f in found}))})."
+                )
+        except Exception as e:
+            console.print(f"[yellow]    [!][/yellow] Exposure scan failed for {host}: {e}")
 
 
 def _provider_engine_factory(allow_local: bool, rate_limiter, timeout: float = 10.0):
