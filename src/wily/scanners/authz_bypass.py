@@ -338,11 +338,32 @@ class AuthzBypassScanner(BaseScanner):
             # Is this really a missing authorizer, or just the public web?
             response_class = self._classify_body(resp)
             if method in _DESTRUCTIVE_METHODS:
-                # An accepted UNAUTHENTICATED write/delete is a real finding on
-                # its own, whatever the body looks like: the server executed a
-                # state-changing verb with no credential.
-                severity = "critical"
-                corroborated = True
+                # An accepted UNAUTHENTICATED write/delete is noteworthy on its
+                # own, but a write succeeding is not automatically a
+                # vulnerability: many public, by-design endpoints legitimately
+                # accept anonymous POST and render a plain HTML page back - a
+                # login form (POSTing credentials needs no prior auth), a
+                # newsletter "/subscribe", a contact form, a webhook/callback
+                # receiver. That is the exact shape of a safe-method public
+                # page, just on a write verb, so the same corroboration
+                # applies: an API-shaped (JSON/XML) response, or a body
+                # matching the authenticated baseline, keeps this critical. An
+                # uncorroborated HTML response is still reported (a write WAS
+                # accepted with no credential) but at reduced severity rather
+                # than critical, so a genuine public login/subscribe form
+                # doesn't drown out confirmed data leaks and RCE-class
+                # findings in the same report. Anything else (an empty or
+                # non-HTML, non-API body) keeps the original, more
+                # conservative critical call.
+                corroborated = (
+                    (body_similarity is not None and body_similarity >= 0.85)
+                    or response_class == "api"
+                )
+                if corroborated or response_class != "html":
+                    severity = "critical"
+                else:
+                    severity = "medium"
+                    confidence = min(confidence, 0.5)
             else:
                 # A safe-method (GET/HEAD) 200 is the public web's default, so it
                 # is only critical with positive evidence the resource is a

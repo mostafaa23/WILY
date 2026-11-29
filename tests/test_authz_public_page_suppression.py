@@ -202,15 +202,15 @@ def test_public_html_page_that_rejects_writes_is_not_flagged():
     assert [f for f in findings if f.category == "authz-bypass-method-inconsistency"] == []
 
 
-def test_unauthenticated_write_is_critical_regardless_of_body():
-    """An accepted UNAUTHENTICATED write (POST=200) is a real finding even when
-    its response is HTML, not API-shaped: a state-changing verb ran with no
-    credential. Safe-method public-page suppression must never weaken this."""
+def test_unauthenticated_api_write_is_critical():
+    """An accepted UNAUTHENTICATED write (POST=200) whose response is
+    API-shaped (JSON) is a real finding: a state-changing verb ran with no
+    credential, and the JSON body corroborates it is an API resource."""
 
     def responder(method, url, headers):
         if method in ("GET", "HEAD"):
             return _Resp(401, "unauthorized")
-        return _Resp(200, "<html>created</html>")  # write accepted, HTML body
+        return _Resp(200, '{"id":99,"created":true}', {"Content-Type": "application/json"})
 
     target = AuthzBypassTarget(
         url="https://api.example.com/orders",
@@ -220,6 +220,72 @@ def test_unauthenticated_write_is_critical_regardless_of_body():
     findings = _missing_authorizer(_scanner(responder).run(target))
     assert any(
         f.severity == "critical" and f.evidence["method"] == "POST" for f in findings
+    )
+
+
+# ---------------- public write endpoints (login/subscribe) - real-world FP
+
+
+def test_public_login_form_post_is_not_critical():
+    """login.example.com/ : GET=200, POST=200 (submitting the login form -
+    which legitimately needs no prior auth), both HTML. This is the real
+    login.intigriti.com pattern that used to false-positive as critical."""
+
+    def responder(method, url, headers):
+        if method == "POST":
+            return _Resp(200, "<html><body>login form</body></html>")
+        return _Resp(200, "<html><body>login form</body></html>")
+
+    target = AuthzBypassTarget(
+        url="https://login.example.com/",
+        destructive_methods=["POST"],
+        probe_authorizer_fail_open=False,
+    )
+    findings = _missing_authorizer(_scanner(responder).run(target))
+    # Still reported (a write was accepted) but not top-severity critical.
+    assert findings
+    assert all(f.severity != "critical" for f in findings)
+
+
+def test_public_subscribe_webhook_post_is_not_critical():
+    """feeds.example.com/subscribe : POST-only endpoint, 200 HTML back. The
+    real feeds.stationx.net /subscribe and /entry/status pattern - a public
+    subscribe/webhook receiver, not an authorization bypass."""
+
+    def responder(method, url, headers):
+        if method == "POST":
+            return _Resp(200, "<html>subscribed</html>")
+        return _Resp(405, "")
+
+    target = AuthzBypassTarget(
+        url="https://feeds.example.com/subscribe",
+        destructive_methods=["POST"],
+        probe_authorizer_fail_open=False,
+    )
+    findings = _missing_authorizer(_scanner(responder).run(target))
+    assert findings
+    assert all(f.severity != "critical" for f in findings)
+    assert findings[0].severity == "medium"
+
+
+def test_unauthenticated_write_with_empty_body_stays_critical():
+    """An accepted UNAUTHENTICATED write with an EMPTY body (the original
+    DELETE-with-no-body case) is neither html- nor api-shaped, so it keeps
+    the conservative critical call - the HTML-downgrade must not weaken this."""
+
+    def responder(method, url, headers):
+        if method in ("GET", "HEAD"):
+            return _Resp(401, "unauthorized")
+        return _Resp(200, "")  # write accepted, no body at all
+
+    target = AuthzBypassTarget(
+        url="https://api.example.com/orders/123",
+        destructive_methods=["DELETE"],
+        probe_authorizer_fail_open=False,
+    )
+    findings = _missing_authorizer(_scanner(responder).run(target))
+    assert any(
+        f.severity == "critical" and f.evidence["method"] == "DELETE" for f in findings
     )
 
 
