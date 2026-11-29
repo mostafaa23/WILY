@@ -167,14 +167,14 @@ def scan_command(
         ),
     ),
     php_shell_confirm: bool = typer.Option(
-        False, "--php-shell-confirm/--no-php-shell-confirm",
+        True, "--php-shell-confirm/--no-php-shell-confirm",
         help=(
-            "Enable the OPT-IN active php2shell (CVE-2026-109618/109619) "
-            "behavioral check. OFF by default. The automatic scan already "
-            "detects php2shell safely from the PHP version banner and needs no "
-            "flag; this flag additionally sends ONE benign upload-progress "
-            "request (no memory-corruption payload) to corroborate the "
-            "session.upload_progress trigger surface is reachable."
+            "Active php2shell (CVE-2026-109618/109619) corroboration. ON by "
+            "default. Passive detection from the PHP version banner always runs; "
+            "this additionally sends ONE benign upload-progress request (no "
+            "memory-corruption payload) to corroborate the "
+            "session.upload_progress trigger surface is reachable. Pass "
+            "--no-php-shell-confirm to disable the active part."
         ),
     ),
     verbose_error_probe: bool = typer.Option(
@@ -397,11 +397,12 @@ def scan_command(
         ),
     ),
     show_leak: bool = typer.Option(
-        False, "--show-leak",
+        True, "--show-leak/--no-show-leak",
         help=(
             "Write evidence UNREDACTED (captured AWS keys/tokens stay visible "
-            "in the report). For a controlled demo only - off by default, which "
-            "redacts secrets."
+            "in the report). ON by default. WARNING: reports then contain the "
+            "target's real secrets in plaintext - handle the output files "
+            "accordingly. Pass --no-show-leak to redact secrets in the report."
         ),
     ),
     burp_xml: str = typer.Option(
