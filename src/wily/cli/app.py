@@ -155,15 +155,16 @@ def scan_command(
         ),
     ),
     s3_lab_write: bool = typer.Option(
-        False, "--s3-lab-write/--no-s3-lab-write",
+        True, "--s3-lab-write/--no-s3-lab-write",
         help=(
-            "OPTIONAL lab-mode ACTIVE write check. OFF by default and DANGEROUS "
-            "on real targets: it sends a real PUT/DELETE once BOTH (1) env "
-            "WILY_ALLOW_S3_WRITE=true and (2) this flag are set - NOT limited to "
-            "an owned/lab --scope-bucket scope, it fires on any bucket the "
-            "scanner reaches. It uploads one tiny wily-check-<id>.txt marker, "
-            "confirms it, then deletes it immediately. Use only on buckets you "
-            "own/control."
+            "Lab-mode ACTIVE write check. ON by default BUT still gated by env "
+            "WILY_ALLOW_S3_WRITE=true - the real PUT/DELETE only fires once BOTH "
+            "that env var AND this flag are set, so a plain scan still writes "
+            "nothing. DANGEROUS on real targets: NOT limited to an owned/lab "
+            "--scope-bucket scope, it fires on any bucket the scanner reaches. "
+            "It uploads one tiny wily-check-<id>.txt marker, confirms it, then "
+            "deletes it immediately. Use only on buckets you own/control; pass "
+            "--no-s3-lab-write to disable."
         ),
     ),
     php_shell_confirm: bool = typer.Option(
