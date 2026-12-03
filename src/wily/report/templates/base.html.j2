@@ -6,178 +6,427 @@
 <title>Wily Security Report</title>
 <style>
   :root {
-    --bg: #0f1419; --panel: #1a2029; --fg: #e6e6e6; --muted: #8a94a6;
-    --border: #2a3340; --accent: #4a9eff;
-    --critical: #ff4d4f; --high: #ff7a45; --medium: #ffc53d;
-    --low: #52c41a; --info: #40a9ff;
+    --bg: #060911;
+    --ink: #f4f7fc; --body: #c2ccdd; --muted: #8894a8; --faint: #5b6778;
+    --glass: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.025));
+    --glass-bd: rgba(255,255,255,.09); --glass-bd2: rgba(255,255,255,.06);
+    --accent: #3b82f6; --accent-2: #60a5fa; --accent-ink: #7db4ff;
+    --accent-bg: rgba(59,130,246,.14); --accent-bd: rgba(59,130,246,.34);
+    --orange: #ff9f45;
+    --critical: #ff5d63; --high: #ff9f45; --medium: #ffcf4d; --low: #43d6a0; --info: #5aa8ff;
+    --sans: "Inter","Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif;
+    --mono: "JetBrains Mono","Fira Code",Consolas,"Courier New",monospace;
+    --sh: inset 0 1px 0 rgba(255,255,255,.07), 0 10px 34px rgba(0,0,0,.42);
+    --r: 16px;
   }
   * { box-sizing: border-box; }
-  body {
-    margin: 0; padding: 0; background: var(--bg); color: var(--fg);
-    font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
-    font-size: 14px; line-height: 1.5;
-  }
-  header { padding: 24px 32px; border-bottom: 1px solid var(--border); }
-  header h1 { margin: 0 0 4px; font-size: 22px; }
-  header .meta { color: var(--muted); font-size: 13px; }
-  main { padding: 24px 32px; }
-  .summary { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
-  .chip {
-    padding: 6px 12px; border-radius: 6px; background: var(--panel);
-    border: 1px solid var(--border); font-size: 13px;
-  }
-  .chip b { font-size: 16px; }
-  .banner {
-    padding: 10px 14px; border-radius: 6px; margin-bottom: 20px; font-size: 13px;
-  }
-  .banner.redacted { background: #14331f; border: 1px solid #237a3f; color: #9be8b4; }
-  .banner.leaked { background: #3a1414; border: 1px solid #a33; color: #ffb3b3; }
+  html { background: var(--bg); }
+  body { margin: 0; color: var(--body); background: var(--bg); position: relative;
+    font-family: var(--sans); font-size: 14px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+  body::before { content:""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    background:
+      radial-gradient(680px 440px at 86% 2%, rgba(59,130,246,.16), transparent 60%),
+      radial-gradient(720px 520px at 6% 12%, rgba(37,99,235,.14), transparent 60%),
+      radial-gradient(1200px 720px at 50% 120%, rgba(37,99,235,.28), transparent 60%); }
+  .wavebg { position: fixed; left: 0; right: 0; bottom: 0; z-index: -1; width: 100%; height: 44vh;
+    opacity: .9; pointer-events: none; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px; }
+  h1,h2,h3 { color: var(--ink); }
+
+  .glass { background: var(--glass); backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid var(--glass-bd); border-radius: var(--r); box-shadow: var(--sh); }
+
+  header.brand { position: sticky; top: 0; z-index: 5;
+    background: rgba(8,11,19,.74); backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%); border-bottom: 1px solid var(--glass-bd2); }
+  .brow { display: flex; align-items: center; justify-content: space-between; gap: 20px;
+    flex-wrap: wrap; padding: 18px 0; }
+  .bid { display: flex; align-items: center; gap: 15px; }
+  .mark { width: 44px; height: 44px; flex: none; filter: drop-shadow(0 3px 12px rgba(59,130,246,.45)); }
+  .eyebrow { font-size: 11px; letter-spacing: 1.8px; text-transform: uppercase; color: var(--accent-ink); font-weight: 700; }
+  .btitle { font-size: 21px; font-weight: 700; line-height: 1.15; margin: 2px 0 0; letter-spacing: -.3px; }
+  .bsub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .bmeta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tag { font-size: 12px; color: var(--body); background: rgba(255,255,255,.05); border: 1px solid var(--glass-bd);
+    border-radius: 999px; padding: 6px 13px; }
+  .tag b { color: var(--ink); }
+  .tag.ok { color: var(--accent-ink); background: var(--accent-bg); border-color: var(--accent-bd); font-weight: 600; }
+
+  main { padding: 24px 0 48px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 16px; }
+  .kpi { padding: 18px; position: relative; overflow: hidden; }
+  .kpi-top { display: flex; align-items: center; gap: 11px; }
+  .kpi-ic { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; flex: none;
+    background: var(--accent-bg); color: var(--accent-2); border: 1px solid var(--accent-bd); }
+  .kpi.cr .kpi-ic { background: rgba(255,93,99,.13); color: var(--critical); border-color: rgba(255,93,99,.3); }
+  .kpi.og .kpi-ic { background: rgba(255,159,69,.13); color: var(--orange); border-color: rgba(255,159,69,.3); }
+  .kpi-label { font-size: 11px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .kpi-val { font-size: 38px; font-weight: 800; color: var(--ink); margin-top: 12px; line-height: 1;
+    letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+  .kpi.cr .kpi-val { color: var(--critical); }
+  .kpi.og .kpi-val { color: var(--orange); }
+  .kpi.bl .kpi-val { color: var(--accent-2); }
+  .kpi-sub { font-size: 12px; color: var(--faint); margin-top: 8px; }
+
+  .row2 { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .panel { padding: 20px; }
+  .phead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+  .panel h3 { margin: 0; font-size: 15px; font-weight: 700; }
+  .psub { color: var(--muted); font-size: 12.5px; margin: 2px 0 16px; }
+  .cbadge { font-size: 12px; font-weight: 700; color: var(--accent-ink); background: var(--accent-bg);
+    border: 1px solid var(--accent-bd); border-radius: 999px; padding: 4px 11px; font-variant-numeric: tabular-nums; flex: none; }
+
+  .chartbox { position: relative; height: 188px; }
+  .chartbox svg { display: block; width: 100%; height: 100%; }
+  .yax { position: absolute; inset: 0; pointer-events: none; }
+  .yax span { position: absolute; left: 0; font-size: 10px; color: var(--faint); transform: translateY(-50%); font-variant-numeric: tabular-nums; }
+
+  .donut-wrap { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+  .donut { position: relative; width: 150px; height: 150px; flex: none; }
+  .donut svg { transform: rotate(-90deg); display: block; }
+  .donut .ctr { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
+  .donut .ctr .n { font-size: 28px; font-weight: 800; color: var(--ink); line-height: 1; font-variant-numeric: tabular-nums; }
+  .donut .ctr .l { font-size: 10px; color: var(--muted); letter-spacing: .5px; text-transform: uppercase; margin-top: 4px; }
+  .dlegend { flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 9px; }
+  .dlegend .r { display: flex; align-items: center; gap: 9px; font-size: 12.5px; }
+  .dlegend .dot { width: 9px; height: 9px; border-radius: 3px; flex: none; box-shadow: 0 0 8px currentColor; }
+  .dlegend .nm { color: var(--body); text-transform: capitalize; }
+  .dlegend .ct { margin-left: auto; color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .dlegend .pc { color: var(--faint); width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+
+  .row2b { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .tlist { display: flex; flex-direction: column; }
+  .titem { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--glass-bd2); }
+  .titem:first-child { border-top: none; }
+  .titem .nm { font-family: var(--mono); font-size: 12px; color: var(--body); word-break: break-all; min-width: 0; flex: 1; }
+  .titem .rk { font-size: 11px; font-weight: 600; padding: 3px 10px 3px 8px; border-radius: 999px; white-space: nowrap; flex: none;
+    display: inline-flex; align-items: center; gap: 6px; text-transform: capitalize; border: 1px solid transparent; }
+  .titem .rk .dot { width: 6px; height: 6px; border-radius: 50%; }
+  .titem .ct { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; width: 26px; text-align: right; flex: none; }
+  .bar { height: 7px; background: rgba(255,255,255,.05); border-radius: 999px; overflow: hidden; flex: 1; min-width: 60px; }
+  .bar > i { display: block; height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, #2563eb, var(--accent-2)); box-shadow: 0 0 10px rgba(59,130,246,.45); }
+
+  .banner { padding: 12px 15px; border-radius: 12px; margin-bottom: 16px; font-size: 13px;
+    display: flex; align-items: center; gap: 10px; }
+  .banner svg { flex: none; }
+  .banner.redacted { background: rgba(67,214,160,.1); border: 1px solid rgba(67,214,160,.28); color: #7de7c2; }
+  .banner.leaked { background: rgba(255,93,99,.12); border: 1px solid rgba(255,93,99,.3); color: #ff8e93; }
+
   .controls { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; align-items: center; }
-  .controls input, .controls select {
-    background: var(--panel); color: var(--fg); border: 1px solid var(--border);
-    border-radius: 6px; padding: 7px 10px; font-size: 13px;
+  .chips { display: flex; gap: 7px; flex-wrap: wrap; }
+  .chip { font-size: 12px; font-weight: 600; color: var(--muted); background: rgba(255,255,255,.04);
+    border: 1px solid var(--glass-bd); border-radius: 999px; padding: 7px 14px; cursor: pointer; transition: .13s; }
+  .chip:hover { color: var(--ink); border-color: var(--accent-bd); }
+  .chip.active { color: #fff; background: linear-gradient(180deg, var(--accent-2), var(--accent)); border-color: transparent; }
+  .search { margin-left: auto; }
+  .search input { background: rgba(255,255,255,.05); color: var(--ink); border: 1px solid var(--glass-bd);
+    border-radius: 10px; padding: 9px 13px; font-size: 13px; font-family: var(--sans); min-width: 240px; }
+  .search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+  .search input::placeholder { color: var(--faint); }
+
+  .ftable { overflow: hidden; }
+  .ftable .th { padding: 15px 20px; border-bottom: 1px solid var(--glass-bd2);
+    display: flex; align-items: center; justify-content: space-between; }
+  .ftable .th h3 { margin: 0; font-size: 15px; font-weight: 700; }
+  .cols { display: grid; grid-template-columns: 62px 120px 1.25fr 1.6fr 92px; gap: 14px; align-items: center; }
+  .fhead { padding: 11px 20px; background: rgba(255,255,255,.02); border-bottom: 1px solid var(--glass-bd2);
+    font-size: 11px; letter-spacing: .5px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .fhead span { cursor: pointer; user-select: none; }
+  .fhead span:hover { color: var(--accent-ink); }
+  .finding { border-bottom: 1px solid var(--glass-bd2); }
+  .finding > summary { padding: 12px 20px; cursor: pointer; list-style: none; transition: background .13s; }
+  .finding > summary::-webkit-details-marker { display: none; }
+  .finding > summary:hover { background: rgba(255,255,255,.03); }
+  .finding[open] > summary { background: rgba(255,255,255,.04); }
+  .asset { font-family: var(--mono); font-size: 12px; color: var(--accent-ink); word-break: break-all; min-width: 0; }
+  .cat { font-family: var(--mono); font-size: 12px; color: var(--body); min-width: 0; word-break: break-word; }
+  .src { font-size: 12px; color: var(--faint); min-width: 0; }
+  .chev { color: var(--faint); font-size: 10px; margin-left: 4px; display: inline-block; transition: transform .15s; }
+  .finding[open] .chev { transform: rotate(90deg); }
+  .sev { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600;
+    text-transform: capitalize; padding: 4px 11px 4px 9px; border-radius: 999px; white-space: nowrap; border: 1px solid transparent; }
+  .sev .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; box-shadow: 0 0 7px currentColor; }
+  .sev-critical { color: var(--critical); background: rgba(255,93,99,.13); border-color: rgba(255,93,99,.3); } .sev-critical .dot { background: var(--critical); }
+  .sev-high { color: var(--high); background: rgba(255,159,69,.13); border-color: rgba(255,159,69,.3); } .sev-high .dot { background: var(--high); }
+  .sev-medium { color: var(--medium); background: rgba(255,207,77,.12); border-color: rgba(255,207,77,.28); } .sev-medium .dot { background: var(--medium); }
+  .sev-low { color: var(--low); background: rgba(67,214,160,.12); border-color: rgba(67,214,160,.28); } .sev-low .dot { background: var(--low); }
+  .sev-info { color: var(--info); background: rgba(90,168,255,.12); border-color: rgba(90,168,255,.28); } .sev-info .dot { background: var(--info); }
+  .risk { font-family: var(--mono); font-weight: 800; font-size: 12px; color: #fff; font-variant-numeric: tabular-nums;
+    display: inline-block; min-width: 42px; text-align: center; padding: 4px 9px; border-radius: 8px; background: #39404d; }
+  .risk.rc-critical { background: linear-gradient(180deg, #ff6d72, #e8434a); }
+  .risk.rc-high { background: linear-gradient(180deg, #ffa74f, #f5872a); color: #241300; }
+  .risk.rc-medium { background: linear-gradient(180deg, #ffd65e, #f2bd2e); color: #241a00; }
+  .risk.rc-low { background: linear-gradient(180deg, #4fe0ac, #2bbd8c); color: #022015; }
+  .risk.rc-info { background: linear-gradient(180deg, #6fb6ff, #3f8de8); }
+
+  .detail-inner { padding: 2px 20px 20px; }
+  dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; }
+  dt { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+  dd { margin: 0; font-family: var(--mono); font-size: 12px; color: var(--ink); word-break: break-word; white-space: pre-wrap; }
+  .rem { margin-top: 16px; padding: 13px 15px; border-radius: 11px; background: var(--accent-bg);
+    border: 1px solid var(--accent-bd); border-left: 3px solid var(--accent); color: var(--accent-ink); font-size: 13px; }
+  .rem b { color: var(--accent-ink); }
+
+  .empty { color: var(--muted); padding: 36px 0; text-align: center; }
+  footer { color: var(--faint); font-size: 12px; padding: 22px 0 40px; margin-top: 10px; border-top: 1px solid var(--glass-bd2); }
+  footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  footer b { color: var(--muted); }
+
+  @media (max-width: 860px) {
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+    .row2, .row2b { grid-template-columns: 1fr; }
+    .search { margin-left: 0; width: 100%; } .search input { width: 100%; }
+    .cols { grid-template-columns: 54px 104px 1fr 1.4fr; }
+    .cols > :nth-child(5) { display: none; }
   }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { cursor: pointer; user-select: none; color: var(--muted); font-weight: 600; white-space: nowrap; }
-  th:hover { color: var(--fg); }
-  tr.finding-row { cursor: pointer; }
-  tr.finding-row:hover { background: var(--panel); }
-  .asset { font-family: Consolas, Menlo, monospace; word-break: break-all; }
-  .sev {
-    display: inline-block; padding: 2px 9px; border-radius: 10px;
-    font-size: 12px; font-weight: 700; text-transform: uppercase; color: #11151c;
-  }
-  .sev-critical { background: var(--critical); }
-  .sev-high { background: var(--high); }
-  .sev-medium { background: var(--medium); }
-  .sev-low { background: var(--low); }
-  .sev-info { background: var(--info); }
-  .risk { font-variant-numeric: tabular-nums; font-weight: 600; }
-  .detail { display: none; background: #11161d; }
-  .detail.open { display: table-row; }
-  .detail td { padding: 14px 18px; }
-  .detail dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
-  .detail dt { color: var(--muted); font-family: Consolas, Menlo, monospace; }
-  .detail dd { margin: 0; word-break: break-word; white-space: pre-wrap; }
-  .rem { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border); color: #cfe6ff; }
-  .empty { color: var(--muted); padding: 30px 0; text-align: center; }
-  footer { color: var(--muted); font-size: 12px; padding: 16px 32px; border-top: 1px solid var(--border); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>Wily Security Report</h1>
-  <div class="meta">Generated {{ generated_at }} &middot; {{ count }} finding{{ '' if count == 1 else 's' }}</div>
+<svg class="wavebg" viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="wv" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f6bff" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#0a1a44" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="dots" width="11" height="11" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#6fb0ff" fill-opacity=".55"/>
+    </pattern>
+  </defs>
+  <path fill="url(#wv)" d="M0,170 C240,96 440,250 720,196 C1020,138 1210,250 1440,172 L1440,320 L0,320 Z"/>
+  <path fill="url(#dots)" d="M0,170 C240,96 440,250 720,196 C1020,138 1210,250 1440,172 L1440,320 L0,320 Z"/>
+  <path fill="url(#wv)" fill-opacity=".45" d="M0,232 C260,178 500,296 780,240 C1050,186 1250,284 1440,232 L1440,320 L0,320 Z"/>
+</svg>
+
+<header class="brand">
+  <div class="wrap brow">
+    <div class="bid">
+      <svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+        <path d="M24 3 6 10v12c0 11 7.5 18.5 18 23 10.5-4.5 18-12 18-23V10L24 3Z"
+              fill="rgba(59,130,246,.16)" stroke="#3b82f6" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="24" cy="22" r="7.5" stroke="#7db4ff" stroke-width="2"/>
+        <path d="M24 14.5V22l5 3" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M14 33c3 2.5 6.5 4 10 4s7-1.5 10-4" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <div class="eyebrow">Wily &middot; Security Report</div>
+        <h1 class="btitle">Cloud &amp; API Findings</h1>
+        <div class="bsub">Cloud-native black-box security scan</div>
+      </div>
+    </div>
+    <div class="bmeta">
+      <span class="tag">Generated <b>{{ generated_at }}</b></span>
+      <span class="tag ok">{{ count }} finding{{ '' if count == 1 else 's' }}</span>
+    </div>
+  </div>
 </header>
+
 <main>
-  <div class="summary">
-    {% for sev, n in severity_counts %}
-    <span class="chip"><span class="sev sev-{{ sev }}">{{ sev }}</span> <b>{{ n }}</b></span>
-    {% endfor %}
-    {% if not severity_counts %}<span class="chip">No findings</span>{% endif %}
-  </div>
+  <div class="wrap">
 
-  {% if redacted %}
-  <div class="banner redacted">Evidence is <b>redacted</b> (secrets masked). This report is safe to share.</div>
-  {% else %}
-  <div class="banner leaked">&#9888; <b>--show-leak</b>: evidence is UNREDACTED &mdash; captured secrets are visible. Do not share.</div>
-  {% endif %}
+    {% if findings %}
+    <section class="kpis">
+      <div class="kpi glass bl">
+        <div class="kpi-top"><span class="kpi-ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3h18v4H3zM3 10h18v4H3zM3 17h18v4H3z" stroke-linejoin="round"/></svg></span><span class="kpi-label">Total findings</span></div>
+        <div class="kpi-val">{{ summary.total }}</div>
+        <div class="kpi-sub">across all scanned assets</div>
+      </div>
+      <div class="kpi glass cr">
+        <div class="kpi-top"><span class="kpi-ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 20h20L12 3Z" stroke-linejoin="round"/><path d="M12 10v4" stroke-linecap="round"/><circle cx="12" cy="17" r=".7" fill="currentColor"/></svg></span><span class="kpi-label">Critical</span></div>
+        <div class="kpi-val">{{ summary.critical }}</div>
+        <div class="kpi-sub">need immediate action</div>
+      </div>
+      <div class="kpi glass og">
+        <div class="kpi-top"><span class="kpi-ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l5-5 4 4 8-8" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 8h5v5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kpi-label">Top risk score</span></div>
+        <div class="kpi-val">{{ '%.1f'|format(summary.top_risk) }}</div>
+        <div class="kpi-sub">out of 10.0</div>
+      </div>
+      <div class="kpi glass bl">
+        <div class="kpi-top"><span class="kpi-ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01" stroke-linecap="round"/></svg></span><span class="kpi-label">Assets affected</span></div>
+        <div class="kpi-val">{{ summary.asset_count }}</div>
+        <div class="kpi-sub">unique endpoints / buckets</div>
+      </div>
+    </section>
 
-  {% if findings %}
-  <div class="controls">
-    <input id="search" type="search" placeholder="Filter by asset / category / text&hellip;" oninput="applyFilters()">
-    <select id="sevFilter" onchange="applyFilters()">
-      <option value="">All severities</option>
-      <option value="critical">Critical</option>
-      <option value="high">High</option>
-      <option value="medium">Medium</option>
-      <option value="low">Low</option>
-      <option value="info">Info</option>
-    </select>
-  </div>
-
-  <table id="findings">
-    <thead>
-      <tr>
-        <th onclick="sortBy(0, true)">Risk</th>
-        <th onclick="sortBy(1, true)">Severity</th>
-        <th onclick="sortBy(2, false)">Category</th>
-        <th onclick="sortBy(3, false)">Asset</th>
-        <th onclick="sortBy(4, false)">Source</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for f in findings %}
-      <tr class="finding-row" data-severity="{{ f.severity }}"
-          data-search="{{ (f.asset ~ ' ' ~ f.category ~ ' ' ~ f.severity)|lower }}"
-          data-risk="{{ f.risk_score }}" data-sevrank="{{ f.severity_rank }}"
-          onclick="toggleDetail(this)">
-        <td class="risk">{{ '%.1f'|format(f.risk_score) }}</td>
-        <td><span class="sev sev-{{ f.severity }}">{{ f.severity }}</span></td>
-        <td>{{ f.category }}</td>
-        <td class="asset">{{ f.asset }}</td>
-        <td>{{ f.discovery_source }}</td>
-      </tr>
-      <tr class="detail">
-        <td colspan="5">
-          <dl>
-            <dt>confidence</dt><dd>{{ '%.2f'|format(f.confidence) }}</dd>
-            {% if f.scanned_at %}<dt>scanned_at</dt><dd>{{ f.scanned_at }}</dd>{% endif %}
-            {% for k, v in f.evidence %}
-            <dt>{{ k }}</dt><dd>{{ v }}</dd>
+    <section class="row2">
+      <div class="panel glass">
+        <div class="phead"><div><h3>Risk profile</h3><div class="psub">Findings ranked by risk score (high &rarr; low)</div></div></div>
+        <div class="chartbox">
+          <div class="yax">
+            {% for g in summary.chart_grid %}<span style="top: {{ (g.y / 188 * 100)|round(1) }}%">{{ g.label }}</span>{% endfor %}
+          </div>
+          <svg viewBox="0 0 600 188" preserveAspectRatio="none">
+            <defs><linearGradient id="rg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#3b82f6" stop-opacity=".5"/>
+              <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/></linearGradient></defs>
+            <g stroke="rgba(255,255,255,.06)" stroke-width="1">
+              {% for g in summary.chart_grid %}<line x1="0" x2="600" y1="{{ g.y }}" y2="{{ g.y }}"/>{% endfor %}
+            </g>
+            <path d="{{ summary.chart_area }}" fill="url(#rg)"/>
+            <polyline points="{{ summary.chart_points }}" fill="none" stroke="#4f9cff" stroke-width="2" vector-effect="non-scaling-stroke"/>
+          </svg>
+        </div>
+      </div>
+      <div class="panel glass">
+        <div class="phead"><div><h3>By severity</h3><div class="psub">Distribution</div></div></div>
+        <div class="donut-wrap">
+          <div class="donut">
+            <svg width="150" height="150" viewBox="0 0 150 150">
+              <circle cx="75" cy="75" r="58" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="16"/>
+              {% for d in summary.donut %}
+              <circle cx="75" cy="75" r="58" fill="none" stroke="{{ d.color }}" stroke-width="16"
+                      stroke-dasharray="{{ d.dash }}" stroke-dashoffset="{{ d.offset }}"/>
+              {% endfor %}
+            </svg>
+            <div class="ctr"><div><div class="n">{{ summary.total }}</div><div class="l">findings</div></div></div>
+          </div>
+          <div class="dlegend">
+            {% for l in summary.legend %}
+            <div class="r"><span class="dot" style="background: {{ l.color }}; color: {{ l.color }}"></span>
+              <span class="nm">{{ l.sev }}</span><span class="ct">{{ l.count }}</span><span class="pc">{{ l.pct }}%</span></div>
             {% endfor %}
-          </dl>
-          {% if f.remediation %}<div class="rem"><b>Remediation:</b> {{ f.remediation }}</div>{% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <div id="nomatch" class="empty" style="display:none">No findings match the current filter.</div>
-  {% else %}
-  <div class="empty">No findings were reported.</div>
-  {% endif %}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="row2b">
+      <div class="panel glass">
+        <div class="phead"><div><h3>Top vulnerable assets</h3><div class="psub">Most findings per endpoint / bucket</div></div><span class="cbadge">{{ summary.asset_count }}</span></div>
+        <div class="tlist">
+          {% for a in summary.top_assets %}
+          <div class="titem">
+            <span class="nm">{{ a.asset if a.asset|length <= 46 else a.asset[:44] ~ '…' }}</span>
+            <span class="rk sev-{{ a.sev }}"><span class="dot"></span>{{ a.sev }}</span>
+            <span class="ct">{{ a.count }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="panel glass">
+        <div class="phead"><div><h3>Top categories</h3><div class="psub">Most frequent finding types</div></div><span class="cbadge">{{ summary.category_count }}</span></div>
+        <div class="tlist">
+          {% for c in summary.top_categories %}
+          <div class="titem">
+            <span class="nm">{{ c.name }}</span>
+            <span class="bar"><i style="width: {{ c.pct }}%"></i></span>
+            <span class="ct">{{ c.count }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if redacted %}
+    <div class="banner redacted">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3Z" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Evidence is <b>&nbsp;redacted&nbsp;</b> (secrets masked). This report is safe to share.
+    </div>
+    {% else %}
+    <div class="banner leaked">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 20h20L12 3Z" stroke-linejoin="round"/><path d="M12 10v4" stroke-linecap="round"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg>
+      <span><b>--show-leak</b>: evidence is UNREDACTED &mdash; captured secrets are visible. Do not share.</span>
+    </div>
+    {% endif %}
+
+    {% if findings %}
+    <div class="controls">
+      <div class="chips" id="chips">
+        <button class="chip active" data-sev="" onclick="setSev(this)">All</button>
+        <button class="chip" data-sev="critical" onclick="setSev(this)">Critical</button>
+        <button class="chip" data-sev="high" onclick="setSev(this)">High</button>
+        <button class="chip" data-sev="medium" onclick="setSev(this)">Medium</button>
+        <button class="chip" data-sev="low" onclick="setSev(this)">Low</button>
+        <button class="chip" data-sev="info" onclick="setSev(this)">Info</button>
+      </div>
+      <div class="search"><input id="search" type="search" placeholder="Filter by asset / category / text&hellip;" oninput="applyFilters()"></div>
+    </div>
+
+    <div class="ftable glass">
+      <div class="th"><h3>Findings</h3><span class="cbadge" id="shown-badge">{{ count }}</span></div>
+      <div class="fhead cols">
+        <span onclick="sortBy('risk')">Risk</span>
+        <span onclick="sortBy('sev')">Severity</span>
+        <span onclick="sortBy('cat')">Category</span>
+        <span onclick="sortBy('asset')">Asset</span>
+        <span onclick="sortBy('src')">Source</span>
+      </div>
+      <div id="findings">
+        {% for f in findings %}
+        <details class="finding" data-severity="{{ f.severity }}"
+            data-search="{{ (f.asset ~ ' ' ~ f.category ~ ' ' ~ f.severity)|lower }}"
+            data-risk="{{ f.risk_score }}" data-sevrank="{{ f.severity_rank }}">
+          <summary class="cols">
+            <span class="risk rc-{{ f.severity }}">{{ '%.1f'|format(f.risk_score) }}</span>
+            <span class="sev sev-{{ f.severity }}"><span class="dot"></span>{{ f.severity }}</span>
+            <span class="cat">{{ f.category }}</span>
+            <span class="asset">{{ f.asset }}</span>
+            <span class="src">{{ f.discovery_source }} <span class="chev">&#9656;</span></span>
+          </summary>
+          <div class="detail-inner">
+            <dl>
+              <dt>confidence</dt><dd>{{ '%.2f'|format(f.confidence) }}</dd>
+              {% if f.scanned_at %}<dt>scanned_at</dt><dd>{{ f.scanned_at }}</dd>{% endif %}
+              {% for k, v in f.evidence %}
+              <dt>{{ k }}</dt><dd>{{ v }}</dd>
+              {% endfor %}
+            </dl>
+            {% if f.remediation %}<div class="rem"><b>Remediation &mdash;</b> {{ f.remediation }}</div>{% endif %}
+          </div>
+        </details>
+        {% endfor %}
+      </div>
+    </div>
+    <div id="nomatch" class="empty" style="display:none">No findings match the current filter.</div>
+    {% else %}
+    <div class="empty">No findings were reported.</div>
+    {% endif %}
+  </div>
 </main>
-<footer>Wily &middot; cloud-native API security scanner. Verify every finding manually before acting on it.</footer>
+
+<footer>
+  <div class="wrap">
+    <span><b>Wily</b> &middot; cloud-native API security scanner</span>
+    <span>Verify every finding manually before acting on it.</span>
+  </div>
+</footer>
 
 <script>
-function toggleDetail(row) {
-  var detail = row.nextElementSibling;
-  if (detail && detail.classList.contains('detail')) detail.classList.toggle('open');
+/* Progressive enhancement only. Every stat above is server-rendered and each
+   finding is a native <details>, so the full report - including evidence and
+   remediation - works with JavaScript disabled. This only adds filter/sort. */
+var curSev = '';
+function setSev(btn) {
+  curSev = btn.dataset.sev;
+  document.querySelectorAll('#chips .chip').forEach(function (c) { c.classList.toggle('active', c === btn); });
+  applyFilters();
 }
 function applyFilters() {
   var q = (document.getElementById('search').value || '').toLowerCase();
-  var sev = document.getElementById('sevFilter').value;
-  var rows = document.querySelectorAll('#findings tbody tr.finding-row');
-  var shown = 0;
-  rows.forEach(function (row) {
-    var match = (!q || row.dataset.search.indexOf(q) !== -1) &&
-                (!sev || row.dataset.severity === sev);
-    row.style.display = match ? '' : 'none';
-    var detail = row.nextElementSibling;
-    if (detail && detail.classList.contains('detail')) {
-      if (!match) detail.classList.remove('open');
-      detail.style.display = match ? '' : 'none';
-    }
+  var items = document.querySelectorAll('#findings .finding'), shown = 0;
+  items.forEach(function (el) {
+    var match = (!q || el.dataset.search.indexOf(q) !== -1) && (!curSev || el.dataset.severity === curSev);
+    el.style.display = match ? '' : 'none';
     if (match) shown++;
   });
   document.getElementById('nomatch').style.display = shown ? 'none' : 'block';
+  var sb = document.getElementById('shown-badge'); if (sb) sb.textContent = shown;
 }
-function sortBy(col, numeric) {
-  var tbody = document.querySelector('#findings tbody');
-  var pairs = [];
-  var rows = tbody.querySelectorAll('tr.finding-row');
-  rows.forEach(function (row) { pairs.push([row, row.nextElementSibling]); });
-  pairs.sort(function (a, b) {
-    var av, bv;
-    if (numeric && col === 0) { av = parseFloat(a[0].dataset.risk); bv = parseFloat(b[0].dataset.risk); return bv - av; }
-    if (numeric && col === 1) { av = parseInt(a[0].dataset.sevrank); bv = parseInt(b[0].dataset.sevrank); return av - bv; }
-    av = a[0].cells[col].textContent.toLowerCase();
-    bv = b[0].cells[col].textContent.toLowerCase();
+function sortBy(key) {
+  var box = document.getElementById('findings');
+  var items = [].slice.call(box.querySelectorAll('.finding'));
+  var sel = { cat: '.cat', asset: '.asset', src: '.src' }[key];
+  items.sort(function (a, b) {
+    if (key === 'risk') return parseFloat(b.dataset.risk) - parseFloat(a.dataset.risk);
+    if (key === 'sev') return parseInt(a.dataset.sevrank) - parseInt(b.dataset.sevrank);
+    var av = a.querySelector(sel).textContent.toLowerCase(), bv = b.querySelector(sel).textContent.toLowerCase();
     return av < bv ? -1 : av > bv ? 1 : 0;
   });
-  pairs.forEach(function (p) { tbody.appendChild(p[0]); if (p[1]) tbody.appendChild(p[1]); });
+  items.forEach(function (el) { box.appendChild(el); });
 }
 </script>
 </body>
