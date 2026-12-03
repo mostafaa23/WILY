@@ -2382,6 +2382,11 @@ def parse_report_formats(raw: list[str] | None) -> list[str]:
                 continue
             if name not in formats:
                 formats.append(name)
+    if not formats:
+        # No (valid) --format given: default to JSON *and* HTML, so the user
+        # always gets a machine-readable report plus a human-readable one they
+        # can open straight away.
+        return ["json", "html"]
     if "json" not in formats:
         formats.insert(0, "json")
     return formats
@@ -2405,16 +2410,36 @@ def _report_path(output: Path, fmt: str) -> Path:
     return stem.with_name(stem.name + ext)
 
 
+def report_path_for(output: str, fmt: str) -> Path:
+    """Public helper: the on-disk path a given format is written to for an
+    ``-o`` output path. Used by the CLI to locate the HTML report to email."""
+    return _report_path(Path(output), fmt)
+
+
 def _write_reports(
     findings: list, output: str, show_leak: bool, report_formats: list[str] | None
 ) -> None:
     formats = parse_report_formats(report_formats)
     base = Path(output)
+    html_path: Path | None = None
     for fmt in formats:
         writer, _ext = _FORMAT_WRITERS[fmt]
         path = _report_path(base, fmt)
         writer(findings, path, redact=not show_leak, preserve_order=True)
         console.print(f"[green][+][/green] {fmt.upper()} report: {path.resolve()}")
+        if fmt == "html":
+            html_path = path.resolve()
+
+    # A one-click way to open the human-readable report: a file:// link that
+    # modern terminals render as a clickable hyperlink (and that is still a
+    # copy-pasteable path everywhere else), so there is no need to dig into the
+    # output folder to find the .html.
+    if html_path is not None:
+        uri = html_path.as_uri()
+        console.print(
+            f"[green][+][/green] Open the HTML report in your browser: "
+            f"[link={uri}][cyan underline]{uri}[/cyan underline][/link]"
+        )
 
 
 def _finish(

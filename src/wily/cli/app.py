@@ -25,6 +25,7 @@ command is available directly in any terminal as `wily`:
 import asyncio
 import logging
 import sys
+from pathlib import Path
 
 import typer
 
@@ -392,7 +393,8 @@ def scan_command(
         None, "-f", "--format",
         help=(
             "Report format(s): json, html, sarif. Repeatable and/or "
-            "comma-separated (e.g. --format html,sarif). Default: json. "
+            "comma-separated (e.g. --format html,sarif). Default when omitted: "
+            "json + html (machine-readable plus a report you can open). "
             "Non-JSON formats are written as siblings of -o with their own "
             "extension (wily-report.html, wily-report.sarif)."
         ),
@@ -656,13 +658,14 @@ def scan_command(
     # reported but never changes the scan's own exit code (the reports are on
     # disk regardless).
     if recipient:
-        report_path = output_dir or output
+        report_path, only_ext = _email_report_target(output_dir, output)
         try:
             info = send_report_via_http(
                 recipient=recipient,
                 report_path=report_path,
                 endpoint=report_endpoint,
                 subject="Wily scan report",
+                only_ext=only_ext,
             )
             typer.echo(
                 f"[+] Report emailed to {recipient} (attachment "
@@ -688,6 +691,24 @@ app.command("ssrf", help="IMDS Cloud SSRF checks only.")(ssrf_cmd.run)
 app.command("discover", help="Discover real endpoints (OpenAPI/JS/wordlist) only, with no scanning.")(discover_cmd.run)
 app.command("triage", help="Record --valid/--fp analyst decisions against a prior scan report (feedback loop).")(triage_cmd.run)
 app.add_typer(templates_cmd.app, name="templates")
+
+
+def _email_report_target(output_dir: str | None, output: str) -> tuple[str, str | None]:
+    """Pick what to e-mail: the human-readable HTML report.
+
+    Single-target scan -> the ``.html`` sibling of ``-o`` (so the message
+    carries just the HTML). Multi-target ``--output-dir`` -> the folder,
+    filtered to ``.html`` files. If no HTML was written (e.g. ``--format json``
+    only), fall back to the raw output so the user still gets *something*.
+    """
+    if output_dir:
+        if any(Path(output_dir).rglob("*.html")):
+            return output_dir, ".html"
+        return output_dir, None
+    html = scan_all.report_path_for(output, "html")
+    if html.exists():
+        return str(html), None
+    return output, None
 
 
 def _stdin_is_interactive() -> bool:

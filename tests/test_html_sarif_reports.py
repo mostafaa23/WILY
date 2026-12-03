@@ -145,9 +145,11 @@ def test_sarif_redacts_evidence(tmp_path):
 # --------------------------------------------------------------------- CLI formats
 
 
-def test_parse_formats_defaults_to_json():
-    assert parse_report_formats(None) == ["json"]
-    assert parse_report_formats([]) == ["json"]
+def test_parse_formats_defaults_to_json_and_html():
+    # No --format given: the user gets both a machine-readable report and a
+    # human-readable HTML one they can open straight away.
+    assert parse_report_formats(None) == ["json", "html"]
+    assert parse_report_formats([]) == ["json", "html"]
 
 
 def test_parse_formats_comma_and_repeatable():

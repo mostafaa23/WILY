@@ -45,12 +45,13 @@ def _env(name: str, default: str | None = None) -> str | None:
     return value.strip() if isinstance(value, str) else value
 
 
-def package_reports(path: str | Path) -> tuple[str, bytes]:
+def package_reports(path: str | Path, only_ext: str | None = None) -> tuple[str, bytes]:
     """Turn a scan's output into one attachment.
 
-    A directory (the ``--output-dir`` of a multi-target scan) is zipped into
-    ``wily-reports.zip``; a single report file is read as-is. Returns
-    ``(filename, content_bytes)``.
+    A directory (the ``--output-dir`` of a multi-target scan) is zipped; a
+    single report file is read as-is. ``only_ext`` (e.g. ``".html"``) restricts
+    a directory to files with that extension, so the e-mail can carry just the
+    human-readable HTML report. Returns ``(filename, content_bytes)``.
     """
     path = Path(path)
     if not path.exists():
@@ -59,9 +60,14 @@ def package_reports(path: str | Path) -> tuple[str, bytes]:
     if path.is_dir():
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-            files = [p for p in sorted(path.rglob("*")) if p.is_file()]
+            files = [
+                p
+                for p in sorted(path.rglob("*"))
+                if p.is_file() and (only_ext is None or p.suffix.lower() == only_ext)
+            ]
             if not files:
-                raise ReportNotificationError(f"nothing to email: {path} is empty")
+                what = f"no {only_ext} files" if only_ext else "is empty"
+                raise ReportNotificationError(f"nothing to email: {path} {what}")
             for file in files:
                 archive.write(file, file.relative_to(path).as_posix())
         return "wily-reports.zip", buffer.getvalue()
@@ -89,6 +95,7 @@ def send_report_via_http(
     report_path: str | Path,
     endpoint: str | None = None,
     subject: str | None = None,
+    only_ext: str | None = None,
     timeout: float = 30.0,
     http_post=None,
 ) -> dict:
@@ -105,7 +112,7 @@ def send_report_via_http(
         raise ReportNotificationError("no recipient email address was given.")
 
     endpoint = endpoint or _env("WILY_REPORT_ENDPOINT") or DEFAULT_REPORT_ENDPOINT
-    filename, content = package_reports(report_path)
+    filename, content = package_reports(report_path, only_ext=only_ext)
     event = _build_event(recipient, filename, content, subject)
 
     if http_post is None:
