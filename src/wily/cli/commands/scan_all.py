@@ -251,6 +251,29 @@ def _print_scan_summary(status: Console, rows: list[tuple], out_dir: Path) -> No
         f"findings, {total} total. Reports in [bold]{out_dir.resolve()}[/bold]."
     )
 
+    # Per-domain output (including the per-report link printed by _write_reports)
+    # is redirected into each <domain>/scan.log, so surface a clickable file://
+    # link to each HTML report here on the real terminal - no need to open the
+    # output folder to find it. Modern terminals render these as hyperlinks; the
+    # rest show a copy-pasteable path.
+    html_reports = [
+        (Path(ddir) / "report.html").resolve()
+        for _d, _f, ddir in rows
+        if ddir is not None and (Path(ddir) / "report.html").exists()
+    ]
+    if html_reports:
+        if len(html_reports) == 1:
+            uri = html_reports[0].as_uri()
+            status.print(
+                f"[green][+][/green] Open the HTML report in your browser: "
+                f"[link={uri}][cyan underline]{uri}[/cyan underline][/link]"
+            )
+        else:
+            status.print("[green][+][/green] Open the HTML reports in your browser:")
+            for html in html_reports:
+                uri = html.as_uri()
+                status.print(f"    [link={uri}][cyan underline]{uri}[/cyan underline][/link]")
+
 
 def _soft_404_probe_url(ep_url: str, token: str | None = None) -> str:
     """Build a sibling URL that almost certainly does not exist on the target.
