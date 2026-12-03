@@ -165,7 +165,7 @@ def _build_summary(rows: list[dict]) -> dict:
     chart_grid = [
         {
             "y": round(_CHART_H - _CHART_PAD - (g / _CHART_MAX) * (_CHART_H - 2 * _CHART_PAD), 1),
-            "label": ("%g" % g),
+            "label": f"{g:g}",
         }
         for g in (0, 2.5, 5, 7.5, 10)
     ]
