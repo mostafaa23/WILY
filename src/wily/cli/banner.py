@@ -12,12 +12,13 @@ from wily import __version__
 _console_err = Console(stderr=True)
 
 _ASCII_LOGO = r"""
-██╗    ██╗██╗██╗     ██╗   ██╗
-██║    ██║██║██║     ╚██╗ ██╔╝
-██║ █╗ ██║██║██║      ╚████╔╝
-██║███╗██║██║██║       ╚██╔╝
-╚███╔███╔╝██║███████╗   ██║
- ╚══╝╚══╝ ╚═╝╚══════╝   ╚═╝
+ __      __  ______   __       __    __
+/\ \  __/\ \/\__  _\ /\ \     /\ \  /\ \
+\ \ \/\ \ \ \/_/\ \/ \ \ \    \ `\`\\/'/
+ \ \ \ \ \ \ \ \ \ \  \ \ \  __`\ `\ /'
+  \ \ \_/ \_\ \ \_\ \__\ \ \L\ \ `\ \ \
+   \ `\___x___/ /\_____\\ \____/   \ \_\
+    '\/__//__/  \/_____/ \/___/     \/_/
 """
 
 TAGLINE = "Cloud-native"
@@ -32,10 +33,10 @@ def print_banner(quiet: bool = False) -> None:
 
     def _mark(text: str) -> None:
         _console_err.print(
-            f"[white][[/white][bold cyan]*[/bold cyan][white]][/white] {text}"
+            f"[white][[/white][bold #047857]*[/bold #047857][white]][/white] {text}"
         )
 
-    _console_err.print(f"[bold cyan]{_ASCII_LOGO}[/bold cyan]")
+    _console_err.print(f"[bold #047857]{_ASCII_LOGO}[/bold #047857]")
     _mark(f"Wily - {TAGLINE}")
     _mark(f"Version {__version__}")
     _mark(f"[dim]{HOMEPAGE}[/dim]\n")
